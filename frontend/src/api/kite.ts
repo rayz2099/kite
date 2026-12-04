@@ -43,6 +43,7 @@ export interface AddSubscriptionInput {
   url: string;
   format: SubscriptionFormat;
   useProxy: boolean;
+  excludePattern: string;
 }
 
 /** 读取当前 Core 的实时活动快照（速率、连接与流量分布）。 */
@@ -124,7 +125,7 @@ export async function listSubscriptions(): Promise<SubscriptionItem[]> {
   return KiteService.listSubscriptions();
 }
 
-/** 新增订阅源并按指定直连/代理模式生成初始草稿。 */
+/** 新增远程或本地文件订阅源并生成初始草稿。 */
 export async function addSubscription(
   input: AddSubscriptionInput,
 ): Promise<SubscriptionItem> {
@@ -133,7 +134,21 @@ export async function addSubscription(
     input.url,
     input.format,
     input.useProxy,
+    input.excludePattern,
   );
+}
+
+/** 打开原生文件选择器并返回本地订阅或配置文件路径，取消时返回空字符串。 */
+export async function pickSubscriptionFile(): Promise<string> {
+  return KiteService.pickSubscriptionFile();
+}
+
+/** 更新指定订阅源的自定义节点排除正则。 */
+export async function updateSubscriptionFilter(
+  id: string,
+  excludePattern: string,
+): Promise<SubscriptionItem> {
+  return KiteService.updateSubscriptionFilter(id, excludePattern);
 }
 
 /** 删除指定订阅源。 */

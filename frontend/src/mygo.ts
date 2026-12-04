@@ -86,9 +86,15 @@ export interface SubscriptionItem {
   id: string;
   name: string;
   url: string;
+  sourceKind: string;
   format: string;
   useProxy: boolean;
+  excludePattern?: string;
   nodeCount: number;
+  uploadBytes: number;
+  downloadBytes: number;
+  totalBytes: number;
+  expireUnix: number;
   updatedAt: string;
   applied: boolean;
   hasDraft: boolean;
@@ -135,15 +141,15 @@ export const KiteService = {
   activity(): Promise<ActivitySnapshot> {
     return call("KiteService.Activity");
   },
-  /** AddSubscription 新增订阅源并立即按指定直连或代理模式拉取转换写入 Draft，全程不中断运行中的 Core。 */
-  addSubscription(name: string, rawURL: string, format: string, useProxy: boolean): Promise<SubscriptionItem> {
-    return call("KiteService.AddSubscription", name, rawURL, format, useProxy);
+  /** AddSubscription 新增远程 HTTP(S) 或本地文件订阅源，立即读取转换并写入 Draft，全程不中断运行中的 Core。 */
+  addSubscription(name: string, rawSource: string, format: string, useProxy: boolean, excludePattern: string): Promise<SubscriptionItem> {
+    return call("KiteService.AddSubscription", name, rawSource, format, useProxy, excludePattern);
   },
   /** ApplySubscription 先经 Helper 校验 Draft 配置，再原子切换为 Applied 并重载或拉起 Core。 */
   applySubscription(id: string): Promise<CoreStatus> {
     return call("KiteService.ApplySubscription", id);
   },
-  /** CheckUpdate 查询 GitHub Releases 最新版本并与当前版本号做 SemVer 对比；支持直连或经由本地代理拉取。 */
+  /** CheckUpdate 查询 GitHub Releases 最新版本（含预发布版本）并与当前版本号做 SemVer 对比；支持直连或经由本地代理拉取。 */
   checkUpdate(useProxy: boolean): Promise<UpdateInfo> {
     return call("KiteService.CheckUpdate", useProxy);
   },
@@ -175,6 +181,10 @@ export const KiteService = {
   openReleaseURL(rawURL: string): Promise<void> {
     return call("KiteService.OpenReleaseURL", rawURL);
   },
+  /** PickSubscriptionFile 打开原生文件选择对话框，供前端选取本地订阅或原生 sing-box 配置文件。 */
+  pickSubscriptionFile(): Promise<string> {
+    return call("KiteService.PickSubscriptionFile");
+  },
   /** PolicyGroups 查询当前运行中 Core 的策略组列表；Core 未运行时返回空列表。 */
   policyGroups(): Promise<PolicyGroup[]> {
     return call("KiteService.PolicyGroups");
@@ -183,7 +193,7 @@ export const KiteService = {
   recentLogs(source: string, limit: number): Promise<string[]> {
     return call("KiteService.RecentLogs", source, limit);
   },
-  /** RefreshSubscription 按指定直连或代理模式重新拉取订阅并更新 Draft 草稿，同时持久化代理偏好，绝不中断当前运行中的 Core。 */
+  /** RefreshSubscription 按来源类型重新读取本地文件或拉取远程订阅并更新 Draft 草稿，绝不中断当前运行中的 Core。 */
   refreshSubscription(id: string, useProxy: boolean): Promise<SubscriptionItem> {
     return call("KiteService.RefreshSubscription", id, useProxy);
   },
@@ -230,5 +240,9 @@ export const KiteService = {
   /** UpdateSettings 校验并持久化客户端设置，按需应用主题、开机自启与日志级别，并在代理参数变更且 Core 运行中时热重载 Core。 */
   updateSettings(req: UpdateSettingsRequest): Promise<Settings> {
     return call("KiteService.UpdateSettings", req);
+  },
+  /** UpdateSubscriptionFilter 校验并持久化指定订阅源的自定义节点排除正则。 */
+  updateSubscriptionFilter(id: string, excludePattern: string): Promise<SubscriptionItem> {
+    return call("KiteService.UpdateSubscriptionFilter", id, excludePattern);
   },
 } as const;

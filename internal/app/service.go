@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,7 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/rayz2099/kite/internal/helper"
 	"github.com/rayz2099/kite/internal/ipc"
@@ -23,7 +21,7 @@ import (
 
 const (
 	// DefaultVersion 为 Kite 桌面端与内置服务的默认版本号。
-	DefaultVersion = "0.0.1"
+	DefaultVersion = "0.0.2-alpha.1"
 
 	modeRule   = "rule"
 	modeGlobal = "global"
@@ -381,179 +379,6 @@ func (s *KiteService) URLTestOutbound(ctx context.Context, outbound string) (uin
 	return delay, nil
 }
 
-// ListSubscriptions 列出全部订阅源及其 Draft/Applied 状态。
-func (s *KiteService) ListSubscriptions(_ context.Context) ([]SubscriptionItem, error) {
-	items, _, err := s.loadSubscriptionsWithState()
-	if err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-// AddSubscription 新增订阅源并立即按指定直连或代理模式拉取转换写入 Draft，全程不中断运行中的 Core。
-func (s *KiteService) AddSubscription(ctx context.Context, name, rawURL, format string, useProxy bool) (SubscriptionItem, error) {
-	parsedFormat, err := parseSubscriptionFormat(format)
-	if err != nil {
-		return SubscriptionItem{}, err
-	}
-
-	st, err := s.store.State()
-	if err != nil {
-		return SubscriptionItem{}, fmt.Errorf("read profile state: %w", err)
-	}
-
-	trimmedName := strings.TrimSpace(name)
-	trimmedURL := strings.TrimSpace(rawURL)
-	proxyURL := s.proxyURLForMode(st, useProxy)
-
-	rawPayload, err := s.fetcher.FetchWithProxy(ctx, trimmedURL, proxyURL)
-	if err != nil {
-		return SubscriptionItem{}, fmt.Errorf("fetch subscription: %w", err)
-	}
-
-	parsed, err := subscription.Parse(trimmedName, parsedFormat, rawPayload)
-	if err != nil {
-		return SubscriptionItem{}, fmt.Errorf("parse subscription: %w", err)
-	}
-
-	// Draft 与 Applied 始终持久化包含完整 tun-in 的 canonical 配置，运行时再按 TUN 开关派生。
-	configJSON, err := s.synthesizeParsed(parsed, true)
-	if err != nil {
-		return SubscriptionItem{}, err
-	}
-
-	now := time.Now().UTC()
-	sub := profile.Subscription{
-		Name:      trimmedName,
-		URL:       trimmedURL,
-		Format:    string(parsed.Format),
-		UseProxy:  useProxy,
-		NodeCount: countParsedNodes(parsed),
-		UpdatedAt: now,
-	}
-	saved, err := s.store.AddSubscription(sub)
-	if err != nil {
-		return SubscriptionItem{}, fmt.Errorf("add subscription: %w", err)
-	}
-
-	if err := s.store.SaveDraft(saved.ID, configJSON); err != nil {
-		_ = s.store.DeleteSubscription(saved.ID)
-		return SubscriptionItem{}, fmt.Errorf("save initial draft: %w", err)
-	}
-
-	s.notifyStateChanged()
-	return s.toSubscriptionItem(saved, st.ActiveProfileID), nil
-}
-
-// DeleteSubscription 删除订阅源及其关联的 Draft/Applied 配置。
-func (s *KiteService) DeleteSubscription(_ context.Context, id string) error {
-	if err := s.store.DeleteSubscription(id); err != nil {
-		return fmt.Errorf("delete subscription: %w", err)
-	}
-
-	s.notifyStateChanged()
-	return nil
-}
-
-// SetSubscriptionProxy 持久化切换指定订阅源的拉取模式（直连或走本地代理）。
-func (s *KiteService) SetSubscriptionProxy(_ context.Context, id string, useProxy bool) (SubscriptionItem, error) {
-	st, err := s.store.State()
-	if err != nil {
-		return SubscriptionItem{}, fmt.Errorf("read profile state: %w", err)
-	}
-	updated, err := s.store.SetSubscriptionProxy(id, useProxy)
-	if err != nil {
-		return SubscriptionItem{}, fmt.Errorf("set subscription proxy: %w", err)
-	}
-
-	s.notifyStateChanged()
-	return s.toSubscriptionItem(updated, st.ActiveProfileID), nil
-}
-
-// RefreshSubscription 按指定直连或代理模式重新拉取订阅并更新 Draft 草稿，同时持久化代理偏好，绝不中断当前运行中的 Core。
-func (s *KiteService) RefreshSubscription(ctx context.Context, id string, useProxy bool) (SubscriptionItem, error) {
-	sub, st, err := s.findSubscription(id)
-	if err != nil {
-		return SubscriptionItem{}, err
-	}
-
-	parsedFormat, err := parseSubscriptionFormat(sub.Format)
-	if err != nil {
-		return SubscriptionItem{}, err
-	}
-
-	if sub.UseProxy != useProxy {
-		updatedSub, err := s.store.SetSubscriptionProxy(sub.ID, useProxy)
-		if err != nil {
-			return SubscriptionItem{}, fmt.Errorf("persist subscription proxy mode: %w", err)
-		}
-		sub = updatedSub
-	}
-
-	proxyURL := s.proxyURLForMode(st, useProxy)
-	rawPayload, err := s.fetcher.FetchWithProxy(ctx, sub.URL, proxyURL)
-	if err != nil {
-		_, _ = s.store.UpdateSubscriptionMeta(sub.ID, sub.NodeCount, sub.UpdatedAt, err.Error())
-		return SubscriptionItem{}, fmt.Errorf("fetch subscription: %w", err)
-	}
-
-	parsed, err := subscription.Parse(sub.Name, parsedFormat, rawPayload)
-	if err != nil {
-		_, _ = s.store.UpdateSubscriptionMeta(sub.ID, sub.NodeCount, sub.UpdatedAt, err.Error())
-		return SubscriptionItem{}, fmt.Errorf("parse subscription: %w", err)
-	}
-
-	// 刷新 Draft 保持完整 canonical 配置，避免在 TUN 关闭状态下丢失原始 tun-in 定义。
-	configJSON, err := s.synthesizeParsed(parsed, true)
-	if err != nil {
-		_, _ = s.store.UpdateSubscriptionMeta(sub.ID, sub.NodeCount, sub.UpdatedAt, err.Error())
-		return SubscriptionItem{}, err
-	}
-
-	if err := s.store.SaveDraft(sub.ID, configJSON); err != nil {
-		return SubscriptionItem{}, fmt.Errorf("save refreshed draft: %w", err)
-	}
-
-	now := time.Now().UTC()
-	nodeCount := countParsedNodes(parsed)
-	updated, err := s.store.UpdateSubscriptionMeta(sub.ID, nodeCount, now, "")
-	if err != nil {
-		return SubscriptionItem{}, fmt.Errorf("update subscription metadata: %w", err)
-	}
-
-	s.notifyStateChanged()
-	return s.toSubscriptionItem(updated, st.ActiveProfileID), nil
-}
-
-// ApplySubscription 先经 Helper 校验 Draft 配置，再原子切换为 Applied 并重载或拉起 Core。
-func (s *KiteService) ApplySubscription(ctx context.Context, id string) (CoreStatus, error) {
-	st, err := s.store.State()
-	if err != nil {
-		return CoreStatus{}, fmt.Errorf("read profile state: %w", err)
-	}
-
-	if err := s.store.ApplyDraft(ctx, id, s.validateWithHelper); err != nil {
-		return CoreStatus{}, fmt.Errorf("apply subscription: %w", err)
-	}
-
-	canonicalBytes, err := s.store.ReadApplied(id)
-	if err != nil {
-		return CoreStatus{}, fmt.Errorf("read applied profile: %w", err)
-	}
-
-	runtimeConfig, err := s.deriveRuntimeConfig(canonicalBytes, st)
-	if err != nil {
-		return CoreStatus{}, err
-	}
-
-	if err := s.reloadOrStartCore(ctx, id, runtimeConfig, st.Mode); err != nil {
-		return CoreStatus{}, err
-	}
-
-	s.notifyStateChanged()
-	return s.currentCoreStatus(ctx)
-}
-
 // InstallHelper 定位打包资源或同目录的 kite-helper 可执行文件并触发系统级特权安装。
 func (s *KiteService) InstallHelper(ctx context.Context) error {
 	binPath, err := s.resolveHelperBinary()
@@ -749,70 +574,6 @@ func (s *KiteService) buildCoreStatus(ctx context.Context, st profile.State, sub
 	return out
 }
 
-func (s *KiteService) loadSubscriptionsWithState() ([]SubscriptionItem, profile.State, error) {
-	st, err := s.store.State()
-	if err != nil {
-		return nil, profile.State{}, fmt.Errorf("read profile state: %w", err)
-	}
-	subs, err := s.store.ListSubscriptions()
-	if err != nil {
-		return nil, profile.State{}, fmt.Errorf("list subscriptions: %w", err)
-	}
-
-	items := make([]SubscriptionItem, 0, len(subs))
-	for _, sub := range subs {
-		items = append(items, s.toSubscriptionItem(sub, st.ActiveProfileID))
-	}
-	return items, st, nil
-}
-
-func (s *KiteService) findSubscription(id string) (profile.Subscription, profile.State, error) {
-	st, err := s.store.State()
-	if err != nil {
-		return profile.Subscription{}, profile.State{}, fmt.Errorf("read profile state: %w", err)
-	}
-	subs, err := s.store.ListSubscriptions()
-	if err != nil {
-		return profile.Subscription{}, profile.State{}, fmt.Errorf("list subscriptions: %w", err)
-	}
-	for _, sub := range subs {
-		if sub.ID == id {
-			return sub, st, nil
-		}
-	}
-	return profile.Subscription{}, profile.State{}, fmt.Errorf("find subscription %s: %w", id, profile.ErrNotFound)
-}
-
-func (s *KiteService) toSubscriptionItem(sub profile.Subscription, activeID string) SubscriptionItem {
-	updatedAt := ""
-	if !sub.UpdatedAt.IsZero() {
-		updatedAt = sub.UpdatedAt.UTC().Format(time.RFC3339)
-	}
-	return SubscriptionItem{
-		ID:        sub.ID,
-		Name:      sub.Name,
-		URL:       sub.URL,
-		Format:    sub.Format,
-		UseProxy:  sub.UseProxy,
-		NodeCount: sub.NodeCount,
-		UpdatedAt: updatedAt,
-		Applied:   sub.ID == activeID,
-		HasDraft:  s.store.HasDraft(sub.ID),
-		LastError: sub.LastError,
-	}
-}
-
-func (s *KiteService) proxyURLForMode(st profile.State, useProxy bool) string {
-	if !useProxy {
-		return ""
-	}
-	port := st.MixedPort
-	if port <= 0 {
-		port = profile.DefaultMixedPort
-	}
-	return fmt.Sprintf("http://127.0.0.1:%d", port)
-}
-
 func emptyAppActivitySnapshot() ActivitySnapshot {
 	return ActivitySnapshot{
 		Running:     false,
@@ -935,28 +696,4 @@ func normalizeMode(raw string) (string, error) {
 	default:
 		return "", fmt.Errorf("normalize mode %q: %w", raw, ErrInvalidMode)
 	}
-}
-
-func parseSubscriptionFormat(raw string) (subscription.Format, error) {
-	lower := strings.ToLower(strings.TrimSpace(raw))
-	if lower == "singbox" {
-		return subscription.FormatSingBox, nil
-	}
-	return subscription.ParseFormat(raw)
-}
-
-func countParsedNodes(parsed *subscription.ParseResult) int {
-	if len(parsed.Nodes) > 0 {
-		return len(parsed.Nodes)
-	}
-	if len(parsed.NativeConfig) == 0 {
-		return 0
-	}
-	var doc struct {
-		Outbounds []json.RawMessage `json:"outbounds"`
-	}
-	if err := json.Unmarshal(parsed.NativeConfig, &doc); err != nil {
-		return 0
-	}
-	return len(doc.Outbounds)
 }

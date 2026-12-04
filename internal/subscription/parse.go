@@ -2,17 +2,45 @@ package subscription
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Parse 将原始订阅字节解析为标准化的 sing-box 出站列表或原生配置，确保无效输入显式失败。
+// defaultInfoNodeRegexp 过滤主流机场注入的流量/到期/官网提示伪节点，避免污染策略组选路。
+var defaultInfoNodeRegexp = regexp.MustCompile(
+	`(?i)(剩余流量|过期时间|套餐到期|到期时间|重置剩余|官网|最新域名|流量重置|expire|traffic|reset)`,
+)
+
+// ValidateExcludePattern 校验用户输入的自定义节点排除正则语法，避免无效正则在刷新阶段才暴露。
+func ValidateExcludePattern(pattern string) error {
+	trimmed := strings.TrimSpace(pattern)
+	if trimmed == "" {
+		return nil
+	}
+	if _, err := regexp.Compile(trimmed); err != nil {
+		return fmt.Errorf("compile exclude pattern %q: %w", pattern, ErrInvalidExcludePattern)
+	}
+	return nil
+}
+
+// Parse 将原始订阅字节解析为标准化的 sing-box 出站列表或原生配置，默认过滤机场信息伪节点。
 func Parse(sourceName string, format Format, raw []byte) (*ParseResult, error) {
+	return ParseWithOptions(sourceName, format, raw, ParseOptions{})
+}
+
+// ParseWithOptions 按显式过滤选项将原始订阅字节解析为标准化的 sing-box 出站列表或原生配置。
+func ParseWithOptions(sourceName string, format Format, raw []byte, opts ParseOptions) (*ParseResult, error) {
+	if err := ValidateExcludePattern(opts.ExcludePattern); err != nil {
+		return nil, err
+	}
+
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return nil, fmt.Errorf("parse subscription: %w", ErrEmptyPayload)
@@ -26,12 +54,14 @@ func Parse(sourceName string, format Format, raw []byte) (*ParseResult, error) {
 	switch resolvedFormat {
 	case FormatSingBox:
 		return parseSingBox(trimmed)
+	case FormatSIP008:
+		return parseSIP008Result(sourceName, trimmed, opts)
 	case FormatClash:
-		return parseClashResult(sourceName, trimmed)
+		return parseClashResult(sourceName, trimmed, opts)
 	case FormatSSURL:
-		return parseSSURLResult(sourceName, trimmed)
+		return parseSSURLResult(sourceName, trimmed, opts)
 	case FormatSSURLB64:
-		return parseSSURLB64Result(sourceName, trimmed)
+		return parseSSURLB64Result(sourceName, trimmed, opts)
 	default:
 		return nil, fmt.Errorf("parse subscription format %q: %w", resolvedFormat, ErrUnsupportedFormat)
 	}
@@ -55,6 +85,10 @@ func resolveFormat(format Format, trimmed []byte) (Format, error) {
 func detectFormat(trimmed []byte) (Format, error) {
 	if hasSingBoxOutbounds(trimmed) {
 		return FormatSingBox, nil
+	}
+
+	if hasSIP008Servers(trimmed) {
+		return FormatSIP008, nil
 	}
 
 	if hasClashProxies(trimmed) {
@@ -91,6 +125,80 @@ func hasSingBoxOutbounds(trimmed []byte) bool {
 	}
 	outbounds, ok := doc["outbounds"].([]any)
 	return ok && outbounds != nil
+}
+
+func hasSIP008Servers(trimmed []byte) bool {
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return false
+	}
+	if intField(doc, "version") != 1 {
+		return false
+	}
+	servers, ok := doc["servers"].([]any)
+	return ok && servers != nil
+}
+
+func parseSIP008Result(sourceName string, trimmed []byte, opts ParseOptions) (*ParseResult, error) {
+	var doc map[string]any
+	if err := json.Unmarshal(trimmed, &doc); err != nil || doc == nil {
+		return nil, fmt.Errorf("decode sip008 json: %w", ErrUnsupportedFormat)
+	}
+	servers, ok := doc["servers"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("sip008 missing servers array: %w", ErrUnsupportedFormat)
+	}
+
+	rawNodes := make([]rawNode, 0, len(servers))
+	for i, item := range servers {
+		srv, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		server := strings.TrimSpace(stringField(srv, "server"))
+		port := intField(srv, "server_port")
+		method := strings.TrimSpace(stringField(srv, "method"))
+		password := stringField(srv, "password")
+		if server == "" || port <= 0 || method == "" || password == "" {
+			continue
+		}
+
+		defaultName := fmt.Sprintf("ss-%d", i+1)
+		nodeName := cmp.Or(
+			strings.TrimSpace(stringField(srv, "remarks")),
+			strings.TrimSpace(stringField(srv, "id")),
+			defaultName,
+		)
+		fields := map[string]any{
+			"type":     "ss",
+			"name":     nodeName,
+			"server":   server,
+			"port":     port,
+			"cipher":   method,
+			"password": password,
+		}
+		if plugin := strings.TrimSpace(stringField(srv, "plugin")); plugin != "" {
+			fields["plugin"] = plugin
+			if pluginOpts := strings.TrimSpace(stringField(srv, "plugin_opts")); pluginOpts != "" {
+				fields["plugin-opts"] = pluginOpts
+			}
+		}
+
+		rawNodes = append(rawNodes, rawNode{
+			source: sourceName,
+			name:   nodeName,
+			tag:    sanitizeTag(sourceName, nodeName),
+			kind:   "ss",
+			server: server,
+			port:   port,
+			fields: fields,
+		})
+	}
+
+	return finalizeNodes(FormatSIP008, rawNodes, opts)
 }
 
 func parseSingBox(trimmed []byte) (*ParseResult, error) {
@@ -139,7 +247,7 @@ func loadClashDoc(trimmed []byte) (map[string]any, error) {
 	return decodedDoc, nil
 }
 
-func parseClashResult(sourceName string, trimmed []byte) (*ParseResult, error) {
+func parseClashResult(sourceName string, trimmed []byte, opts ParseOptions) (*ParseResult, error) {
 	doc, err := loadClashDoc(trimmed)
 	if err != nil {
 		return nil, err
@@ -163,7 +271,7 @@ func parseClashResult(sourceName string, trimmed []byte) (*ParseResult, error) {
 		rawNodes = append(rawNodes, node)
 	}
 
-	return finalizeNodes(FormatClash, rawNodes)
+	return finalizeNodes(FormatClash, rawNodes, opts)
 }
 
 func parseClashProxy(sourceName string, proxy map[string]any) (rawNode, bool) {
@@ -189,14 +297,14 @@ func parseClashProxy(sourceName string, proxy map[string]any) (rawNode, bool) {
 	}, true
 }
 
-func parseSSURLResult(sourceName string, trimmed []byte) (*ParseResult, error) {
+func parseSSURLResult(sourceName string, trimmed []byte, opts ParseOptions) (*ParseResult, error) {
 	text := string(trimmed)
 	lines := splitNonEmptyLines(text)
 	rawNodes := parseURILines(sourceName, lines)
-	return finalizeNodes(FormatSSURL, rawNodes)
+	return finalizeNodes(FormatSSURL, rawNodes, opts)
 }
 
-func parseSSURLB64Result(sourceName string, trimmed []byte) (*ParseResult, error) {
+func parseSSURLB64Result(sourceName string, trimmed []byte, opts ParseOptions) (*ParseResult, error) {
 	text := string(trimmed)
 	decoded, err := decodeBase64Text(text)
 	if err != nil {
@@ -204,16 +312,21 @@ func parseSSURLB64Result(sourceName string, trimmed []byte) (*ParseResult, error
 	}
 	lines := splitNonEmptyLines(decoded)
 	rawNodes := parseURILines(sourceName, lines)
-	return finalizeNodes(FormatSSURLB64, rawNodes)
+	return finalizeNodes(FormatSSURLB64, rawNodes, opts)
 }
 
-func finalizeNodes(format Format, rawNodes []rawNode) (*ParseResult, error) {
-	deduped := dedupeNodes(rawNodes)
+func finalizeNodes(format Format, rawNodes []rawNode, opts ParseOptions) (*ParseResult, error) {
+	filtered, err := filterRawNodes(rawNodes, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	deduped := dedupeNodes(filtered)
 	outbounds := make([]map[string]any, 0, len(deduped))
 
 	for _, node := range deduped {
-		outbound, err := mapNodeToOutbound(node)
-		if err != nil {
+		outbound, mapErr := mapNodeToOutbound(node)
+		if mapErr != nil {
 			continue
 		}
 		outbounds = append(outbounds, outbound)
@@ -227,6 +340,30 @@ func finalizeNodes(format Format, rawNodes []rawNode) (*ParseResult, error) {
 		Format: format,
 		Nodes:  outbounds,
 	}, nil
+}
+
+func filterRawNodes(nodes []rawNode, opts ParseOptions) ([]rawNode, error) {
+	var customRe *regexp.Regexp
+	trimmedPattern := strings.TrimSpace(opts.ExcludePattern)
+	if trimmedPattern != "" {
+		compiled, err := regexp.Compile(trimmedPattern)
+		if err != nil {
+			return nil, fmt.Errorf("compile exclude pattern %q: %w", opts.ExcludePattern, ErrInvalidExcludePattern)
+		}
+		customRe = compiled
+	}
+
+	out := make([]rawNode, 0, len(nodes))
+	for _, n := range nodes {
+		if !opts.DisableDefaultInfoFilter && defaultInfoNodeRegexp.MatchString(n.name) {
+			continue
+		}
+		if customRe != nil && (customRe.MatchString(n.name) || customRe.MatchString(n.tag)) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 func splitNonEmptyLines(text string) []string {

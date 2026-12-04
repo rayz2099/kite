@@ -248,6 +248,9 @@ type fakeDesktopRuntime struct {
 	themes         []string
 	openedLogDirs  []string
 	openLogDirErr  error
+	pickedFilePath string
+	pickFileErr    error
+	pickFileCalls  int
 }
 
 func (f *fakeDesktopRuntime) OpenAtLogin() bool {
@@ -281,6 +284,16 @@ func (f *fakeDesktopRuntime) OpenDir(_ context.Context, dir string) error {
 	}
 	f.openedLogDirs = append(f.openedLogDirs, dir)
 	return nil
+}
+
+func (f *fakeDesktopRuntime) PickSubscriptionFile(_ context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pickFileCalls++
+	if f.pickFileErr != nil {
+		return "", f.pickFileErr
+	}
+	return f.pickedFilePath, nil
 }
 
 type testHarness struct {
@@ -407,7 +420,7 @@ func TestKiteServiceEndToEndLifecycle(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. AddSubscription fetches, parses, synthesizes and saves Draft without starting Core.
-	added, err := h.svc.AddSubscription(ctx, "Primary", subSrv.URL, "clash", false)
+	added, err := h.svc.AddSubscription(ctx, "Primary", subSrv.URL, "clash", false, "")
 	if err != nil {
 		t.Fatalf("AddSubscription: %v", err)
 	}
@@ -729,7 +742,7 @@ func TestKiteServiceTUNToggleLossless(t *testing.T) {
 		t.Fatalf("initial SetTUNEnabled(true): %v", err)
 	}
 
-	added, err := h.svc.AddSubscription(ctx, "NativeTUN", subSrv.URL, "sing-box", false)
+	added, err := h.svc.AddSubscription(ctx, "NativeTUN", subSrv.URL, "sing-box", false, "")
 	if err != nil {
 		t.Fatalf("AddSubscription: %v", err)
 	}
@@ -835,8 +848,8 @@ func TestKiteServiceSettingsLogsAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetState: %v", err)
 	}
-	if appState.Version != "0.0.1" {
-		t.Fatalf("AppState.Version = %q, want 0.0.1", appState.Version)
+	if appState.Version != DefaultVersion {
+		t.Fatalf("AppState.Version = %q, want %s", appState.Version, DefaultVersion)
 	}
 	if appState.SystemProxyEnabled {
 		t.Fatalf("expected initial SystemProxyEnabled=false")
@@ -846,12 +859,12 @@ func TestKiteServiceSettingsLogsAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings: %v", err)
 	}
-	if settings.Version != "0.0.1" || settings.MixedPort != 1088 || settings.Theme != "system" || settings.Language != "system" || settings.LogLevel != "info" {
+	if settings.Version != DefaultVersion || settings.MixedPort != 1088 || settings.Theme != "system" || settings.Language != "system" || settings.LogLevel != "info" {
 		t.Fatalf("unexpected initial settings: %+v", settings)
 	}
 
 	// 2. Start Core so proxy setting changes trigger reload with local overrides.
-	added, err := h.svc.AddSubscription(ctx, "Primary", subSrv.URL, "clash", false)
+	added, err := h.svc.AddSubscription(ctx, "Primary", subSrv.URL, "clash", false, "")
 	if err != nil {
 		t.Fatalf("AddSubscription: %v", err)
 	}

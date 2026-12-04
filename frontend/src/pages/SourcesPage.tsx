@@ -1,12 +1,17 @@
 import { useState, type FormEvent } from "react";
 import {
   ArrowUpRight,
+  Calendar,
   Check,
   CheckCircle2,
   Clock,
   Copy,
+  FileText,
+  Filter,
+  FolderOpen,
   Globe,
   Layers,
+  Link2,
   Loader2,
   Plus,
   RefreshCw,
@@ -14,10 +19,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type {
-  AddSubscriptionInput,
-  SubscriptionFormat,
-  SubscriptionItem,
+import {
+  pickSubscriptionFile,
+  type AddSubscriptionInput,
+  type SubscriptionFormat,
+  type SubscriptionItem,
 } from "../api/kite";
 import {
   formatSubscriptionFormat,
@@ -71,6 +77,45 @@ function formatUpdatedAt(
   });
 }
 
+/** 从本地文件路径提取不含扩展名的文件名，用于在名称留空时自动填充订阅名。 */
+function baseNameWithoutExt(rawPath: string): string {
+  const normalized = rawPath.replace(/\\/g, "/");
+  const segments = normalized.split("/").filter(Boolean);
+  const fileName = segments[segments.length - 1] ?? "";
+  const dotIdx = fileName.lastIndexOf(".");
+  if (dotIdx <= 0) {
+    return fileName;
+  }
+  return fileName.slice(0, dotIdx);
+}
+
+/** 将字节数格式化为紧凑可读单位，供订阅流量进度条展示。 */
+function formatQuotaBytes(bytes: number): string {
+  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let idx = 0;
+  let val = safe;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx += 1;
+  }
+  const fixed = val >= 100 || idx === 0 ? 0 : val >= 10 ? 1 : 2;
+  return `${val.toFixed(fixed)} ${units[idx]}`;
+}
+
+/** 按当前语言格式化 Unix 秒级到期时间。 */
+function formatExpireDate(unixSec: number, locale: Locale): string {
+  const date = new Date(unixSec * 1000);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+}
+
 /** 订阅页：图标优先的新增抽屉与毛玻璃订阅行卡片。 */
 export function SourcesPage({
   subscriptions,
@@ -84,25 +129,63 @@ export function SourcesPage({
 }: SourcesPageProps) {
   const { locale, t } = useI18n();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sourceMode, setSourceMode] = useState<"url" | "file">("url");
   const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [localPath, setLocalPath] = useState("");
+  const [excludePattern, setExcludePattern] = useState("");
   const [format, setFormat] = useState<SubscriptionFormat>("auto");
   const [useProxy, setUseProxy] = useState(false);
+  const [pickingFile, setPickingFile] = useState(false);
+  const [pickError, setPickError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const activeSource = sourceMode === "file" ? localPath : remoteUrl;
+
+  async function handlePickFile() {
+    setPickingFile(true);
+    setPickError(null);
+    try {
+      const selected = await pickSubscriptionFile();
+      if (!selected) {
+        return;
+      }
+      setLocalPath(selected);
+      if (!name.trim()) {
+        const inferred = baseNameWithoutExt(selected);
+        if (inferred) {
+          setName(inferred);
+        }
+      }
+    } catch (err) {
+      setPickError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPickingFile(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const trimmedName = name.trim();
-    const trimmedURL = url.trim();
-    if (!trimmedName || !trimmedURL) {
+    const trimmedSource = activeSource.trim();
+    if (!trimmedName || !trimmedSource) {
       return;
     }
-    await onAdd({ name: trimmedName, url: trimmedURL, format, useProxy });
+    await onAdd({
+      name: trimmedName,
+      url: trimmedSource,
+      format,
+      useProxy: sourceMode === "url" ? useProxy : false,
+      excludePattern: excludePattern.trim(),
+    });
     setName("");
-    setUrl("");
+    setRemoteUrl("");
+    setLocalPath("");
+    setExcludePattern("");
     setFormat("auto");
     setUseProxy(false);
+    setPickError(null);
     setDrawerOpen(false);
   }
 
@@ -142,6 +225,42 @@ export function SourcesPage({
           onSubmit={handleSubmit}
           className="glass-card space-y-3 rounded-2xl p-4"
         >
+          {/* 来源类型二选一分段开关：HTTP 链接 / 本地文件 */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="glass-well inline-flex rounded-xl p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceMode("url");
+                  setPickError(null);
+                }}
+                className={`tactile inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                  sourceMode === "url"
+                    ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Link2 className="h-3 w-3" />
+                <span>{t("sources.sourceUrl")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceMode("file");
+                  setPickError(null);
+                }}
+                className={`tactile inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                  sourceMode === "file"
+                    ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <FileText className="h-3 w-3" />
+                <span>{t("sources.sourceFile")}</span>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <input
               type="text"
@@ -151,15 +270,61 @@ export function SourcesPage({
               placeholder={t("sources.namePlaceholder")}
               className="glass-input rounded-xl px-3 py-2 text-[12px] placeholder:text-[var(--text-muted)]"
             />
+            {sourceMode === "url" ? (
+              <input
+                type="url"
+                required
+                value={remoteUrl}
+                onChange={(e) => setRemoteUrl(e.target.value)}
+                placeholder={t("sources.urlPlaceholder")}
+                className="glass-input font-mono-num rounded-xl px-3 py-2 text-[12px] placeholder:text-[var(--text-muted)] sm:col-span-2"
+              />
+            ) : (
+              <div className="flex items-center gap-1.5 sm:col-span-2">
+                <input
+                  type="text"
+                  required
+                  value={localPath}
+                  onChange={(e) => setLocalPath(e.target.value)}
+                  placeholder={t("sources.filePlaceholder")}
+                  className="glass-input font-mono-num min-w-0 flex-1 rounded-xl px-3 py-2 text-[12px] placeholder:text-[var(--text-muted)]"
+                />
+                <button
+                  type="button"
+                  disabled={pickingFile}
+                  onClick={() => void handlePickFile()}
+                  title={t("sources.browseFile")}
+                  aria-label={t("sources.browseFile")}
+                  className="tactile glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"
+                >
+                  {pickingFile ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FolderOpen className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t("sources.browseFile")}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 可选节点排除正则输入 */}
+          <div className="relative">
+            <Filter className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
-              type="url"
-              required
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder={t("sources.urlPlaceholder")}
-              className="glass-input font-mono-num rounded-xl px-3 py-2 text-[12px] placeholder:text-[var(--text-muted)] sm:col-span-2"
+              type="text"
+              value={excludePattern}
+              onChange={(e) => setExcludePattern(e.target.value)}
+              placeholder={t("sources.excludePlaceholder")}
+              className="glass-input font-mono-num w-full rounded-xl py-1.5 pl-8 pr-3 text-[11px] placeholder:text-[var(--text-muted)]"
             />
           </div>
+
+          {pickError && (
+            <p className="rounded-xl bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-700 dark:text-rose-300">
+              {pickError}
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -180,33 +345,35 @@ export function SourcesPage({
                 ))}
               </div>
 
-              {/* 直连 / 走代理二选一分段开关 */}
-              <div className="glass-well inline-flex rounded-xl p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setUseProxy(false)}
-                  className={`tactile inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
-                    !useProxy
-                      ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <ArrowUpRight className="h-3 w-3" />
-                  <span>{t("sources.direct")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUseProxy(true)}
-                  className={`tactile inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
-                    useProxy
-                      ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <Globe className="h-3 w-3" />
-                  <span>{t("sources.proxy")}</span>
-                </button>
-              </div>
+              {/* 仅 HTTP 链接模式展示直连 / 走代理分段开关 */}
+              {sourceMode === "url" && (
+                <div className="glass-well inline-flex rounded-xl p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setUseProxy(false)}
+                    className={`tactile inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      !useProxy
+                        ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <ArrowUpRight className="h-3 w-3" />
+                    <span>{t("sources.direct")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUseProxy(true)}
+                    className={`tactile inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      useProxy
+                        ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Globe className="h-3 w-3" />
+                    <span>{t("sources.proxy")}</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -219,7 +386,7 @@ export function SourcesPage({
               </button>
               <button
                 type="submit"
-                disabled={adding || !name.trim() || !url.trim()}
+                disabled={adding || !name.trim() || !activeSource.trim()}
                 className="tactile inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-45 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
               >
                 {adding ? (
@@ -227,7 +394,11 @@ export function SourcesPage({
                 ) : (
                   <Plus className="h-3.5 w-3.5" />
                 )}
-                <span>{t("sources.saveAndFetch")}</span>
+                <span>
+                  {sourceMode === "file"
+                    ? t("sources.saveAndImport")
+                    : t("sources.saveAndFetch")}
+                </span>
               </button>
             </div>
           </div>
@@ -246,6 +417,21 @@ export function SourcesPage({
           {subscriptions.map((sub) => {
             const action = busySubAction[sub.id];
             const isConfirmingDelete = confirmDeleteId === sub.id;
+            const isLocalFile = sub.sourceKind === "file";
+            const usedBytes = sub.uploadBytes + sub.downloadBytes;
+            const hasQuota = sub.totalBytes > 0;
+            const quotaRatio = hasQuota
+              ? Math.min(1, Math.max(0, usedBytes / sub.totalBytes))
+              : 0;
+            const quotaPercent = Math.round(quotaRatio * 100);
+            const hasExpire = sub.expireUnix > 0;
+            const isExpired = hasExpire && sub.expireUnix * 1000 < Date.now();
+            const expireDateText = hasExpire
+              ? formatExpireDate(sub.expireUnix, locale)
+              : "";
+            const copyLabel = isLocalFile
+              ? t("sources.copyPath")
+              : t("sources.copyUrl");
 
             return (
               <article
@@ -274,30 +460,55 @@ export function SourcesPage({
                       <span className="glass-well font-mono-num rounded-full px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                         {formatSubscriptionFormat(sub.format, t)}
                       </span>
-                      <button
-                        type="button"
-                        disabled={Boolean(action)}
-                        onClick={() => onToggleProxy(sub.id, !sub.useProxy)}
-                        title={t("sources.toggleProxyHint")}
-                        className={`tactile inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold disabled:opacity-45 ${
-                          sub.useProxy
-                            ? "bg-sky-500/14 text-sky-700 hover:bg-sky-500/22 dark:text-sky-300"
-                            : "glass-well text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {action === "proxy" ? (
-                          <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                        ) : sub.useProxy ? (
-                          <Globe className="h-2.5 w-2.5" />
-                        ) : (
-                          <ArrowUpRight className="h-2.5 w-2.5" />
-                        )}
-                        <span>
-                          {sub.useProxy
-                            ? t("sources.proxy")
-                            : t("sources.direct")}
+                      {isLocalFile ? (
+                        <span className="glass-well inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                          <FileText className="h-2.5 w-2.5" />
+                          <span>{t("sources.localBadge")}</span>
                         </span>
-                      </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(action)}
+                          onClick={() => onToggleProxy(sub.id, !sub.useProxy)}
+                          title={t("sources.toggleProxyHint")}
+                          className={`tactile inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold disabled:opacity-45 ${
+                            sub.useProxy
+                              ? "bg-sky-500/14 text-sky-700 hover:bg-sky-500/22 dark:text-sky-300"
+                              : "glass-well text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {action === "proxy" ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          ) : sub.useProxy ? (
+                            <Globe className="h-2.5 w-2.5" />
+                          ) : (
+                            <ArrowUpRight className="h-2.5 w-2.5" />
+                          )}
+                          <span>
+                            {sub.useProxy
+                              ? t("sources.proxy")
+                              : t("sources.direct")}
+                          </span>
+                        </button>
+                      )}
+                      {hasExpire && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium font-mono-num ${
+                            isExpired
+                              ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+                              : "glass-well text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          <Calendar className="h-2.5 w-2.5" />
+                          <span>
+                            {isExpired
+                              ? t("sources.expired")
+                              : t("sources.expiresOn", {
+                                  date: expireDateText,
+                                })}
+                          </span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
@@ -325,6 +536,30 @@ export function SourcesPage({
                       </code>
                     </div>
 
+                    {hasQuota && (
+                      <div className="mt-2 max-w-sm space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num text-[var(--text-muted)]">
+                          <span>
+                            {formatQuotaBytes(usedBytes)} /{" "}
+                            {formatQuotaBytes(sub.totalBytes)}
+                          </span>
+                          <span>{quotaPercent}%</span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-500/15">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              quotaRatio >= 0.95
+                                ? "bg-rose-500"
+                                : quotaRatio >= 0.8
+                                  ? "bg-amber-500"
+                                  : "bg-emerald-500"
+                            }`}
+                            style={{ width: `${quotaPercent}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     {sub.lastError && (
                       <p className="mt-2 rounded-xl bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-700 dark:text-rose-300">
                         {sub.lastError}
@@ -338,14 +573,10 @@ export function SourcesPage({
                       type="button"
                       onClick={() => handleCopyURL(sub.id, sub.url)}
                       title={
-                        copiedId === sub.id
-                          ? t("sources.copied")
-                          : t("sources.copyUrl")
+                        copiedId === sub.id ? t("sources.copied") : copyLabel
                       }
                       aria-label={
-                        copiedId === sub.id
-                          ? t("sources.copied")
-                          : t("sources.copyUrl")
+                        copiedId === sub.id ? t("sources.copied") : copyLabel
                       }
                       className="tactile glass-pill flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     >
@@ -359,7 +590,9 @@ export function SourcesPage({
                     <button
                       type="button"
                       disabled={Boolean(action)}
-                      onClick={() => onRefresh(sub.id, sub.useProxy)}
+                      onClick={() =>
+                        onRefresh(sub.id, isLocalFile ? false : sub.useProxy)
+                      }
                       title={t("sources.refresh")}
                       aria-label={t("sources.refresh")}
                       className="tactile glass-pill flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"

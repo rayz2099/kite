@@ -23,7 +23,7 @@ import (
 
 const (
 	appName      = "Kite"
-	appVersion   = "0.0.1"
+	appVersion   = "0.0.2-alpha.1"
 	windowWidth  = 1040
 	windowHeight = 720
 	minWidth     = 820
@@ -84,6 +84,16 @@ func run(args []string) error {
 	ipcClient := ipc.NewClient(*socketAddr)
 	defer ipcClient.CloseIdleConnections()
 
+	var mainWin *mygo.Window
+	desktop := desktopRuntime{
+		parentWindow: func() *mygo.Window {
+			if mainWin != nil && !mainWin.IsDestroyed() {
+				return mainWin
+			}
+			return mygo.FocusedWindow()
+		},
+	}
+
 	fetcher := subscription.NewFetcher(nil)
 	svcCfg := app.Config{
 		IPCClient:     ipcClient,
@@ -96,6 +106,7 @@ func run(args []string) error {
 		GUILogPath:    guiLogPath,
 		HelperLogPath: helperLogPath,
 		SetLogLevel:   logMgr.SetLevel,
+		Desktop:       desktop,
 	}
 	svc, err := app.NewKiteService(svcCfg)
 	if err != nil {
@@ -119,7 +130,6 @@ func run(args []string) error {
 
 	var quitting atomic.Bool
 	var bgWG sync.WaitGroup
-	var mainWin *mygo.Window
 	var trayCtrl *app.TrayController
 
 	showMainWindow := func() {
@@ -217,4 +227,55 @@ func resolveDataDir(explicit string) (string, error) {
 		return "", fmt.Errorf("resolve user config dir: %w", err)
 	}
 	return filepath.Join(cfgDir, "kite"), nil
+}
+
+// desktopRuntime 将桌面宿主能力绑定到真实 mygo 窗口与原生对话框，使文件选择框以原生 Sheet 形式挂载到主窗口。
+type desktopRuntime struct {
+	parentWindow func() *mygo.Window
+}
+
+var _ app.DesktopRuntime = desktopRuntime{}
+
+func (desktopRuntime) OpenAtLogin() bool {
+	return mygo.App.OpenAtLogin()
+}
+
+func (desktopRuntime) SetOpenAtLogin(open bool) error {
+	return mygo.App.SetOpenAtLogin(open)
+}
+
+func (desktopRuntime) SetThemeSource(theme string) {
+	mygo.Theme.SetSource(app.ToThemeSource(theme))
+}
+
+func (desktopRuntime) OpenDir(ctx context.Context, dir string) error {
+	return logging.OpenDir(ctx, dir)
+}
+
+func (d desktopRuntime) PickSubscriptionFile(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("pick subscription file: %w", err)
+	}
+	var parent *mygo.Window
+	if d.parentWindow != nil {
+		parent = d.parentWindow()
+	}
+	opts := mygo.OpenDialogOptions{
+		Parent: parent,
+		Title:  "Select Subscription File",
+		Filters: []mygo.FileFilter{
+			{
+				Name:       "Subscription Files",
+				Extensions: []string{"json", "yaml", "yml", "txt", "conf"},
+			},
+		},
+	}
+	paths, err := mygo.Dialog.Open(opts)
+	if err != nil {
+		return "", fmt.Errorf("open subscription file dialog: %w", err)
+	}
+	if len(paths) == 0 {
+		return "", nil
+	}
+	return paths[0], nil
 }

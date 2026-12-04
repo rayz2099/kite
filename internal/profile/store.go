@@ -31,6 +31,10 @@ const (
 	DefaultMixedPort = 1088
 	// DefaultLogLevel 为默认日志级别。
 	DefaultLogLevel = "info"
+	// SourceKindURL 表示订阅源来自远程 HTTP(S) 地址。
+	SourceKindURL = "url"
+	// SourceKindFile 表示订阅源来自本机文件系统路径。
+	SourceKindFile = "file"
 )
 
 var (
@@ -56,14 +60,28 @@ var (
 
 // Subscription 记录单个订阅源的持久化元数据，供 GUI 展示与增量刷新。
 type Subscription struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	URL       string    `json:"url"`
-	Format    string    `json:"format"`
-	UseProxy  bool      `json:"useProxy"`
-	NodeCount int       `json:"nodeCount"`
-	UpdatedAt time.Time `json:"updatedAt"`
-	LastError string    `json:"lastError,omitempty"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	URL            string    `json:"url"`
+	SourceKind     string    `json:"sourceKind"`
+	Format         string    `json:"format"`
+	UseProxy       bool      `json:"useProxy"`
+	ExcludePattern string    `json:"excludePattern,omitempty"`
+	NodeCount      int       `json:"nodeCount"`
+	UploadBytes    int64     `json:"uploadBytes,omitempty"`
+	DownloadBytes  int64     `json:"downloadBytes,omitempty"`
+	TotalBytes     int64     `json:"totalBytes,omitempty"`
+	ExpireUnix     int64     `json:"expireUnix,omitempty"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+	LastError      string    `json:"lastError,omitempty"`
+}
+
+// SubscriptionUserInfo 描述机场响应头返回的流量配额与到期时间戳，供 Store 原子持久化更新。
+type SubscriptionUserInfo struct {
+	UploadBytes   int64
+	DownloadBytes int64
+	TotalBytes    int64
+	ExpireUnix    int64
 }
 
 // State 记录客户端持久化运行偏好，用于在重启后恢复激活配置、代理参数与外观设置。
@@ -129,6 +147,12 @@ func (s *Store) AddSubscription(sub Subscription) (Subscription, error) {
 		return Subscription{}, fmt.Errorf("add subscription: empty name: %w", ErrInvalidConfig)
 	}
 	sub.Name = name
+
+	kind, err := normalizeSourceKind(sub.SourceKind, sub.URL)
+	if err != nil {
+		return Subscription{}, err
+	}
+	sub.SourceKind = kind
 
 	if sub.ID == "" {
 		id, err := generateID()
@@ -210,6 +234,17 @@ func (s *Store) DeleteSubscription(id string) error {
 
 // UpdateSubscriptionMeta 更新指定订阅源的节点数、刷新时间与最近错误信息。
 func (s *Store) UpdateSubscriptionMeta(id string, nodeCount int, updatedAt time.Time, lastErr string) (Subscription, error) {
+	return s.UpdateSubscriptionRefresh(id, nodeCount, updatedAt, lastErr, nil)
+}
+
+// UpdateSubscriptionRefresh 原子更新指定订阅源的刷新元数据；当 userInfo 非空时同步写入机场流量与到期信息。
+func (s *Store) UpdateSubscriptionRefresh(
+	id string,
+	nodeCount int,
+	updatedAt time.Time,
+	lastErr string,
+	userInfo *SubscriptionUserInfo,
+) (Subscription, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -232,7 +267,41 @@ func (s *Store) UpdateSubscriptionMeta(id string, nodeCount int, updatedAt time.
 	subs[idx].NodeCount = nodeCount
 	subs[idx].UpdatedAt = updatedAt
 	subs[idx].LastError = lastErr
+	if userInfo != nil {
+		subs[idx].UploadBytes = userInfo.UploadBytes
+		subs[idx].DownloadBytes = userInfo.DownloadBytes
+		subs[idx].TotalBytes = userInfo.TotalBytes
+		subs[idx].ExpireUnix = userInfo.ExpireUnix
+	}
 
+	if err := s.writeSubscriptionsLocked(subs); err != nil {
+		return Subscription{}, err
+	}
+	return subs[idx], nil
+}
+
+// SetSubscriptionExclude 持久化更新指定订阅源的自定义节点排除正则。
+func (s *Store) SetSubscriptionExclude(id, excludePattern string) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return Subscription{}, err
+	}
+
+	subs, err := s.readSubscriptionsLocked()
+	if err != nil {
+		return Subscription{}, err
+	}
+
+	idx := slices.IndexFunc(subs, func(item Subscription) bool {
+		return item.ID == id
+	})
+	if idx < 0 {
+		return Subscription{}, fmt.Errorf("set subscription exclude %s: %w", id, ErrNotFound)
+	}
+
+	subs[idx].ExcludePattern = strings.TrimSpace(excludePattern)
 	if err := s.writeSubscriptionsLocked(subs); err != nil {
 		return Subscription{}, err
 	}
@@ -421,6 +490,12 @@ func (s *Store) readSubscriptionsLocked() ([]Subscription, error) {
 	if subs == nil {
 		subs = []Subscription{}
 	}
+	for i := range subs {
+		// 兼容历史未写入 sourceKind 的持久化记录，按地址协议显式归类为 url 或 file。
+		if strings.TrimSpace(subs[i].SourceKind) == "" {
+			subs[i].SourceKind = inferSourceKind(subs[i].URL)
+		}
+	}
 	return subs, nil
 }
 
@@ -564,6 +639,27 @@ func applyStateDefaults(st State) State {
 		st.LogLevel = DefaultLogLevel
 	}
 	return st
+}
+
+func normalizeSourceKind(rawKind, rawURL string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(rawKind))
+	if trimmed == "" {
+		return inferSourceKind(rawURL), nil
+	}
+	switch trimmed {
+	case SourceKindURL, SourceKindFile:
+		return trimmed, nil
+	default:
+		return "", fmt.Errorf("validate source kind %q: %w", rawKind, ErrInvalidConfig)
+	}
+}
+
+func inferSourceKind(rawURL string) string {
+	lower := strings.ToLower(strings.TrimSpace(rawURL))
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return SourceKindURL
+	}
+	return SourceKindFile
 }
 
 func validateID(id string) error {

@@ -20,12 +20,13 @@ const (
 // ErrInvalidLogSource 表示查询最近日志时传入了非法的日志来源（仅支持 gui / helper）。
 var ErrInvalidLogSource = errors.New("app: invalid log source")
 
-// DesktopRuntime 抽象桌面宿主环境能力（开机自启、主题切换与打开日志目录），便于测试隔离真实 .app Bundle。
+// DesktopRuntime 抽象桌面宿主环境能力（开机自启、主题切换、打开日志目录与文件选择框），便于测试隔离真实 .app Bundle。
 type DesktopRuntime interface {
 	OpenAtLogin() bool
 	SetOpenAtLogin(open bool) error
 	SetThemeSource(theme string)
 	OpenDir(ctx context.Context, dir string) error
+	PickSubscriptionFile(ctx context.Context) (string, error)
 }
 
 type mygoDesktopRuntime struct{}
@@ -46,6 +47,30 @@ func (mygoDesktopRuntime) SetThemeSource(theme string) {
 
 func (mygoDesktopRuntime) OpenDir(ctx context.Context, dir string) error {
 	return logging.OpenDir(ctx, dir)
+}
+
+func (mygoDesktopRuntime) PickSubscriptionFile(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("pick subscription file: %w", err)
+	}
+	opts := mygo.OpenDialogOptions{
+		Parent: mygo.FocusedWindow(),
+		Title:  "Select Subscription File",
+		Filters: []mygo.FileFilter{
+			{
+				Name:       "Subscription Files",
+				Extensions: []string{"json", "yaml", "yml", "txt", "conf"},
+			},
+		},
+	}
+	paths, err := mygo.Dialog.Open(opts)
+	if err != nil {
+		return "", fmt.Errorf("open subscription file dialog: %w", err)
+	}
+	if len(paths) == 0 {
+		return "", nil
+	}
+	return paths[0], nil
 }
 
 // ToThemeSource 将持久化主题字符串映射为 mygo 原生主题枚举。
@@ -215,6 +240,15 @@ func (s *KiteService) OpenLogDir(ctx context.Context) error {
 		return fmt.Errorf("open log dir: %w", err)
 	}
 	return nil
+}
+
+// PickSubscriptionFile 打开原生文件选择对话框，供前端选取本地订阅或原生 sing-box 配置文件。
+func (s *KiteService) PickSubscriptionFile(ctx context.Context) (string, error) {
+	path, err := s.desktop.PickSubscriptionFile(ctx)
+	if err != nil {
+		return "", fmt.Errorf("pick subscription file: %w", err)
+	}
+	return path, nil
 }
 
 func (s *KiteService) applyRuntimeSettingsIfRunning(

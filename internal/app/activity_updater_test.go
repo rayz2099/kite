@@ -110,7 +110,7 @@ func TestKiteServiceSubscriptionProxyModePersistence(t *testing.T) {
 	}
 
 	// AddSubscription(useProxy=true) 应经由 127.0.0.1:<MixedPort> 拉取并持久化 UseProxy=true。
-	added, err := h.svc.AddSubscription(ctx, "ViaProxy", "http://example.invalid/sub.yaml", "clash", true)
+	added, err := h.svc.AddSubscription(ctx, "ViaProxy", "http://example.invalid/sub.yaml", "clash", true, "")
 	if err != nil {
 		t.Fatalf("AddSubscription(useProxy=true) error = %v", err)
 	}
@@ -148,16 +148,28 @@ func TestKiteServiceCheckUpdateAndOpenReleaseURL(t *testing.T) {
 
 	ctx := context.Background()
 
-	t.Run("newer release available", func(t *testing.T) {
+	t.Run("newer release available and draft skipped", func(t *testing.T) {
 		t.Parallel()
 
 		apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"tag_name":     "v0.2.0",
-				"html_url":     "https://github.com/rayz2099/kite/releases/tag/v0.2.0",
-				"published_at": "2026-12-04T10:00:00Z",
-				"body":         "Activity page & auto-update",
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name":     "v0.3.0-draft",
+					"html_url":     "https://github.com/rayz2099/kite/releases/tag/v0.3.0-draft",
+					"published_at": "",
+					"body":         "Draft release should be skipped",
+					"draft":        true,
+					"prerelease":   true,
+				},
+				{
+					"tag_name":     "v0.0.2-alpha.1",
+					"html_url":     "https://github.com/rayz2099/kite/releases/tag/v0.0.2-alpha.1",
+					"published_at": "2026-12-04T10:00:00Z",
+					"body":         "Alpha pre-release",
+					"draft":        false,
+					"prerelease":   true,
+				},
 			})
 		}))
 		t.Cleanup(apiSrv.Close)
@@ -185,7 +197,7 @@ func TestKiteServiceCheckUpdateAndOpenReleaseURL(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CheckUpdate: %v", err)
 		}
-		if !info.HasUpdate || info.CurrentVersion != "0.0.1" || info.LatestVersion != "0.2.0" {
+		if !info.HasUpdate || info.CurrentVersion != "0.0.1" || info.LatestVersion != "0.0.2-alpha.1" {
 			t.Fatalf("unexpected UpdateInfo: %+v", info)
 		}
 
@@ -198,6 +210,43 @@ func TestKiteServiceCheckUpdateAndOpenReleaseURL(t *testing.T) {
 
 		if err := svc.OpenReleaseURL(ctx, "https://evil.example.com/kite"); !errors.Is(err, ErrInvalidReleaseURL) {
 			t.Fatalf("OpenReleaseURL invalid err = %v, want %v", err, ErrInvalidReleaseURL)
+		}
+	})
+
+	t.Run("only draft releases returns HasUpdate=false cleanly", func(t *testing.T) {
+		t.Parallel()
+
+		apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v0.0.2-alpha.1",
+					"draft":    true,
+				},
+			})
+		}))
+		t.Cleanup(apiSrv.Close)
+
+		store, err := profile.NewStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewStore: %v", err)
+		}
+		svc, err := NewKiteService(Config{
+			IPCClient:    ipc.NewClient("/tmp/unused-kite-updater-draft.sock"),
+			Store:        store,
+			Version:      "0.0.2-alpha.1",
+			UpdateAPIURL: apiSrv.URL,
+		})
+		if err != nil {
+			t.Fatalf("NewKiteService: %v", err)
+		}
+
+		info, err := svc.CheckUpdate(ctx, false)
+		if err != nil {
+			t.Fatalf("CheckUpdate(drafts only) unexpected error: %v", err)
+		}
+		if info.HasUpdate || info.ReleaseURL != githubReleasesPageURL {
+			t.Fatalf("unexpected UpdateInfo on drafts only: %+v", info)
 		}
 	})
 
@@ -216,7 +265,7 @@ func TestKiteServiceCheckUpdateAndOpenReleaseURL(t *testing.T) {
 		svc, err := NewKiteService(Config{
 			IPCClient:    ipc.NewClient("/tmp/unused-kite-updater-404.sock"),
 			Store:        store,
-			Version:      "0.0.1",
+			Version:      "0.0.2-alpha.1",
 			UpdateAPIURL: apiSrv.URL,
 		})
 		if err != nil {
@@ -231,6 +280,35 @@ func TestKiteServiceCheckUpdateAndOpenReleaseURL(t *testing.T) {
 			t.Fatalf("unexpected UpdateInfo on 404: %+v", info)
 		}
 	})
+}
+
+func TestIsNewerVersion(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		current string
+		latest  string
+		want    bool
+	}{
+		{name: "prerelease newer than previous patch", current: "0.0.1", latest: "0.0.2-alpha.1", want: true},
+		{name: "stable newer than same prerelease", current: "0.0.2-alpha.1", latest: "0.0.2", want: true},
+		{name: "prerelease not newer than same stable", current: "0.0.2", latest: "0.0.2-alpha.1", want: false},
+		{name: "same prerelease not newer", current: "0.0.2-alpha.1", latest: "0.0.2-alpha.1", want: false},
+		{name: "alpha.2 newer than alpha.1", current: "0.0.2-alpha.1", latest: "0.0.2-alpha.2", want: true},
+		{name: "alpha.10 newer than alpha.2 numeric", current: "0.0.2-alpha.2", latest: "0.0.2-alpha.10", want: true},
+		{name: "beta.1 newer than alpha.9", current: "0.0.2-alpha.9", latest: "0.0.2-beta.1", want: true},
+		{name: "alpha.1 not newer than alpha.2", current: "0.0.2-alpha.2", latest: "0.0.2-alpha.1", want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isNewerVersion(tc.current, tc.latest); got != tc.want {
+				t.Fatalf("isNewerVersion(%q, %q) = %v, want %v", tc.current, tc.latest, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestTrayPolicyGroupInlineLatency(t *testing.T) {

@@ -24,16 +24,22 @@ type PolicyGroup struct {
 
 // SubscriptionItem 描述订阅源在界面中的完整视图，聚合持久化元数据与 Draft/Applied 状态。
 type SubscriptionItem struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	Format    string `json:"format"`
-	UseProxy  bool   `json:"useProxy"`
-	NodeCount int    `json:"nodeCount"`
-	UpdatedAt string `json:"updatedAt"`
-	Applied   bool   `json:"applied"`
-	HasDraft  bool   `json:"hasDraft"`
-	LastError string `json:"lastError,omitempty"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	URL            string `json:"url"`
+	SourceKind     string `json:"sourceKind"`
+	Format         string `json:"format"`
+	UseProxy       bool   `json:"useProxy"`
+	ExcludePattern string `json:"excludePattern,omitempty"`
+	NodeCount      int    `json:"nodeCount"`
+	UploadBytes    int64  `json:"uploadBytes"`
+	DownloadBytes  int64  `json:"downloadBytes"`
+	TotalBytes     int64  `json:"totalBytes"`
+	ExpireUnix     int64  `json:"expireUnix"`
+	UpdatedAt      string `json:"updatedAt"`
+	Applied        bool   `json:"applied"`
+	HasDraft       bool   `json:"hasDraft"`
+	LastError      string `json:"lastError,omitempty"`
 }
 
 // AppState 聚合客户端首屏与全局刷新所需的全部状态快照。

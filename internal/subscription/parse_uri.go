@@ -23,7 +23,7 @@ func hasSupportedURILines(text string) bool {
 
 func isSupportedURIScheme(scheme string) bool {
 	switch scheme {
-	case "ss", "vmess", "vless", "anytls", "trojan", "hysteria2", "hy2":
+	case "ss", "vmess", "vless", "anytls", "trojan", "hysteria2", "hy2", "tuic":
 		return true
 	default:
 		return false
@@ -60,6 +60,8 @@ func parseURILines(sourceName string, lines []string) []rawNode {
 			node, ok = parseTrojanURI(sourceName, line, i)
 		case "hysteria2", "hy2":
 			node, ok = parseHysteria2URI(sourceName, line, i)
+		case "tuic":
+			node, ok = parseTUICURI(sourceName, line, i)
 		default:
 			ok = false
 		}
@@ -150,9 +152,12 @@ func parseSSURI(sourceName, line string, index int) (rawNode, bool) {
 		if qErr == nil {
 			if pluginVal := queryFirst(query, "plugin"); pluginVal != "" {
 				pluginName, pluginOpts, hasOpts := strings.Cut(pluginVal, ";")
-				fields["plugin"] = pluginName
-				if hasOpts && pluginOpts != "" {
-					fields["plugin-opts"] = pluginOpts
+				pluginName = strings.TrimSpace(pluginName)
+				if pluginName != "" {
+					fields["plugin"] = pluginName
+					if hasOpts && strings.TrimSpace(pluginOpts) != "" {
+						fields["plugin-opts"] = strings.TrimSpace(pluginOpts)
+					}
 				}
 			}
 			if queryBool(query, "udp") {
@@ -434,6 +439,8 @@ func parseHysteria2URI(sourceName, line string, index int) (rawNode, bool) {
 		"ports":         ports,
 		"obfs":          queryFirst(query, "obfs"),
 		"obfs-password": queryFirst(query, "obfs-password"),
+		"up":            cmp.Or(queryFirst(query, "upmbps"), queryFirst(query, "up")),
+		"down":          cmp.Or(queryFirst(query, "downmbps"), queryFirst(query, "down")),
 	}
 
 	tag := sanitizeTag(sourceName, nodeName)
@@ -442,6 +449,56 @@ func parseHysteria2URI(sourceName, line string, index int) (rawNode, bool) {
 		name:   nodeName,
 		tag:    tag,
 		kind:   "hysteria2",
+		server: host,
+		port:   port,
+		fields: fields,
+	}, true
+}
+
+func parseTUICURI(sourceName, line string, index int) (rawNode, bool) {
+	parsed, err := url.Parse(line)
+	if err != nil {
+		return rawNode{}, false
+	}
+
+	host := parsed.Hostname()
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil || host == "" || port <= 0 {
+		return rawNode{}, false
+	}
+
+	uuid := strings.TrimSpace(parsed.User.Username())
+	if uuid == "" {
+		return rawNode{}, false
+	}
+	password, _ := parsed.User.Password()
+
+	defaultName := fmt.Sprintf("tuic-%d", index+1)
+	nodeName := cmp.Or(strings.TrimSpace(parsed.Fragment), defaultName)
+	query := parsed.Query()
+	insecure := queryBool(query, "allow_insecure") || queryBool(query, "allowInsecure") || queryBool(query, "insecure")
+
+	fields := map[string]any{
+		"type":               "tuic",
+		"name":               nodeName,
+		"server":             host,
+		"port":               port,
+		"uuid":               uuid,
+		"password":           password,
+		"congestion_control": cmp.Or(queryFirst(query, "congestion_control"), queryFirst(query, "congestion-control")),
+		"udp_relay_mode":     cmp.Or(queryFirst(query, "udp_relay_mode"), queryFirst(query, "udp-relay-mode")),
+		"sni":                queryFirst(query, "sni"),
+		"alpn":               queryFirst(query, "alpn"),
+		"insecure":           insecure,
+		"zero_rtt_handshake": queryBool(query, "zero_rtt_handshake") || queryBool(query, "reduce_rtt") || queryBool(query, "reduce-rtt"),
+	}
+
+	tag := sanitizeTag(sourceName, nodeName)
+	return rawNode{
+		source: sourceName,
+		name:   nodeName,
+		tag:    tag,
+		kind:   "tuic",
 		server: host,
 		port:   port,
 		fields: fields,
