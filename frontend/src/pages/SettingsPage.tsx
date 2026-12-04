@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowUpRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -53,7 +52,7 @@ interface SettingsPageProps {
   onOpenLogDir: () => void;
   onFetchLogs: (source: LogSource) => Promise<string[]>;
   onCheckUpdate: (useProxy: boolean) => void;
-  onOpenReleaseURL: (rawURL: string) => void;
+  onInstallUpdate: () => void;
 }
 
 const THEME_OPTIONS: Array<{
@@ -87,7 +86,7 @@ export function SettingsPage({
   onOpenLogDir,
   onFetchLogs,
   onCheckUpdate,
-  onOpenReleaseURL,
+  onInstallUpdate,
 }: SettingsPageProps) {
   const { localePref, setLocalePref, t } = useI18n();
   const [portDraft, setPortDraft] = useState(String(settings.mixedPort || 1088));
@@ -104,6 +103,7 @@ export function SettingsPage({
   const helperReady = core.helperInstalled && core.helperRunning;
   const isSettingsBusy = busyAction === "settings";
   const isHelperBusy = busyAction === "helper";
+  const isInstallingUpdate = busyAction === "install-update";
 
   const parsedPort = Number.parseInt(portDraft, 10);
   const portValid =
@@ -558,7 +558,7 @@ export function SettingsPage({
                 Kite
               </span>
               <span className="font-mono-num">
-                {settings.version || "v0.0.2-alpha.3"}
+                {settings.version || "v0.0.2-alpha.4"}
               </span>
             </div>
 
@@ -566,16 +566,26 @@ export function SettingsPage({
               {updateInfo?.hasUpdate && (
                 <button
                   type="button"
-                  onClick={() => onOpenReleaseURL(updateInfo.releaseUrl)}
-                  title={t("settings.openRelease", {
-                    version: updateInfo.latestVersion,
-                  })}
-                  className="tactile inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-500/24 dark:text-sky-300"
+                  disabled={isInstallingUpdate || checkingUpdate}
+                  onClick={onInstallUpdate}
+                  title={`${t("settings.installUpdate")} ${updateInfo.latestVersion}`}
+                  className="tactile inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-500/24 disabled:opacity-45 dark:text-sky-300"
                 >
-                  <span className="font-mono-num">
-                    {updateInfo.latestVersion}
+                  {isInstallingUpdate ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Download className="h-3 w-3" />
+                  )}
+                  <span>
+                    {isInstallingUpdate
+                      ? t("settings.installingUpdate")
+                      : t("settings.installUpdate")}
                   </span>
-                  <ArrowUpRight className="h-3 w-3" />
+                  {!isInstallingUpdate && (
+                    <span className="font-mono-num opacity-80">
+                      {updateInfo.latestVersion}
+                    </span>
+                  )}
                 </button>
               )}
 
@@ -588,7 +598,7 @@ export function SettingsPage({
 
               <button
                 type="button"
-                disabled={checkingUpdate}
+                disabled={checkingUpdate || isInstallingUpdate}
                 onClick={() => onCheckUpdate(core.running)}
                 title={t("settings.checkUpdate")}
                 className="tactile glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] disabled:opacity-45"

@@ -20,13 +20,14 @@ const (
 // ErrInvalidLogSource 表示查询最近日志时传入了非法的日志来源（仅支持 gui / helper）。
 var ErrInvalidLogSource = errors.New("app: invalid log source")
 
-// DesktopRuntime 抽象桌面宿主环境能力（开机自启、主题切换、打开日志目录与文件选择框），便于测试隔离真实 .app Bundle。
+// DesktopRuntime 抽象桌面宿主环境能力（开机自启、主题切换、打开日志目录、文件选择框与退出应用），便于测试隔离真实 .app Bundle。
 type DesktopRuntime interface {
 	OpenAtLogin() bool
 	SetOpenAtLogin(open bool) error
 	SetThemeSource(theme string)
 	OpenDir(ctx context.Context, dir string) error
 	PickSubscriptionFile(ctx context.Context) (string, error)
+	Quit()
 }
 
 type mygoDesktopRuntime struct{}
@@ -71,6 +72,10 @@ func (mygoDesktopRuntime) PickSubscriptionFile(ctx context.Context) (string, err
 		return "", nil
 	}
 	return paths[0], nil
+}
+
+func (mygoDesktopRuntime) Quit() {
+	mygo.App.Quit()
 }
 
 // ToThemeSource 将持久化主题字符串映射为 mygo 原生主题枚举。

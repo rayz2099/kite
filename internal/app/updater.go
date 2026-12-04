@@ -1,17 +1,25 @@
 package app
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rayz2099/kite/internal/subscription"
 )
@@ -20,22 +28,44 @@ const (
 	githubReleasesAPIURL  = "https://api.github.com/repos/rayz2099/kite/releases?per_page=5"
 	githubReleasesPageURL = "https://github.com/rayz2099/kite/releases"
 	githubRepoURLPrefix   = "https://github.com/rayz2099/kite/"
+	checksumAssetName     = "SHA256SUMS.txt"
+
+	maxUpdateAssetBytes int64 = 256 << 20
+	maxChecksumBytes    int64 = 1 << 20
+	updateDownloadTimeout     = 5 * time.Minute
 )
 
 var (
 	// ErrInvalidReleaseURL 表示外部请求打开的发布链接不在官方 GitHub 仓库白名单前缀内。
 	ErrInvalidReleaseURL = errors.New("app: invalid release url")
-	// ErrUnsupportedOS 表示当前操作系统未适配默认浏览器拉起命令。
+	// ErrUnsupportedOS 表示当前操作系统或架构未适配自动更新或默认浏览器拉起命令。
 	ErrUnsupportedOS = errors.New("app: unsupported operating system")
+	// ErrNoUpdateAvailable 表示当前已是最新版本，无需执行下载安装。
+	ErrNoUpdateAvailable = errors.New("app: no update available")
+	// ErrReleaseAssetNotFound 表示目标 Release 中缺少当前平台对应的安装包资产。
+	ErrReleaseAssetNotFound = errors.New("app: release asset not found for current platform")
+	// ErrChecksumNotFound 表示目标 Release 缺少 SHA256SUMS.txt 或校验清单中无对应文件名记录。
+	ErrChecksumNotFound = errors.New("app: checksum entry not found")
+	// ErrChecksumMismatch 表示下载的安装包 SHA-256 摘要与官方校验清单不一致。
+	ErrChecksumMismatch = errors.New("app: downloaded asset sha256 mismatch")
+	// ErrUpdateAssetTooLarge 表示下载的安装包体积超过安全上限。
+	ErrUpdateAssetTooLarge = errors.New("app: update asset exceeds size limit")
 )
 
+type githubAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
 type githubReleasePayload struct {
-	TagName     string `json:"tag_name"`
-	HTMLURL     string `json:"html_url"`
-	PublishedAt string `json:"published_at"`
-	Body        string `json:"body"`
-	Draft       bool   `json:"draft"`
-	Prerelease  bool   `json:"prerelease"`
+	TagName     string        `json:"tag_name"`
+	HTMLURL     string        `json:"html_url"`
+	PublishedAt string        `json:"published_at"`
+	Body        string        `json:"body"`
+	Draft       bool          `json:"draft"`
+	Prerelease  bool          `json:"prerelease"`
+	Assets      []githubAsset `json:"assets"`
 }
 
 // CheckUpdate 查询 GitHub Releases 最新版本（含预发布版本）并与当前版本号做 SemVer 对比；支持直连或经由本地代理拉取。
@@ -89,14 +119,317 @@ func (s *KiteService) CheckUpdate(ctx context.Context, useProxy bool) (UpdateInf
 	latest := cleanVersion(rel.TagName)
 	releaseURL := cmp.Or(strings.TrimSpace(rel.HTMLURL), githubReleasesPageURL)
 
-	return UpdateInfo{
+	info := UpdateInfo{
 		CurrentVersion: current,
 		LatestVersion:  cmp.Or(latest, current),
 		HasUpdate:      isNewerVersion(current, latest),
 		ReleaseURL:     releaseURL,
 		PublishedAt:    strings.TrimSpace(rel.PublishedAt),
 		Notes:          strings.TrimSpace(rel.Body),
-	}, nil
+	}
+
+	asset, checksumURL, assetErr := selectReleaseAsset(rel.Assets, runtime.GOOS, runtime.GOARCH)
+	if assetErr == nil {
+		info.AssetName = strings.TrimSpace(asset.Name)
+		info.AssetURL = strings.TrimSpace(asset.BrowserDownloadURL)
+		info.AssetSize = asset.Size
+		info.ChecksumURL = checksumURL
+	}
+
+	return info, nil
+}
+
+// InstallUpdate 下载当前平台对应的最新安装包并执行强制 SHA-256 校验，通过后拉起平台安装器并触发应用退出重启。
+func (s *KiteService) InstallUpdate(ctx context.Context, useProxy bool) error {
+	info, err := s.CheckUpdate(ctx, useProxy)
+	if err != nil {
+		return err
+	}
+	if !info.HasUpdate {
+		return ErrNoUpdateAvailable
+	}
+	if info.AssetURL == "" || info.AssetName == "" {
+		return ErrReleaseAssetNotFound
+	}
+	if info.ChecksumURL == "" {
+		return ErrChecksumNotFound
+	}
+
+	st, err := s.store.State()
+	if err != nil {
+		return fmt.Errorf("read profile state: %w", err)
+	}
+	proxyURL := s.proxyURLForMode(st, useProxy)
+
+	httpClient, err := buildUpdateHTTPClient(s.updateHTTPClient, proxyURL, updateDownloadTimeout)
+	if err != nil {
+		return fmt.Errorf("configure update http client: %w", err)
+	}
+
+	tmpDir, err := os.MkdirTemp("", "kite-update-*")
+	if err != nil {
+		return fmt.Errorf("create update temp dir: %w", err)
+	}
+	keepTempDir := false
+	defer func() {
+		if !keepTempDir {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
+
+	assetBase := filepath.Base(info.AssetName)
+	installerPath := filepath.Join(tmpDir, assetBase)
+
+	dlCtx, cancel := context.WithTimeout(ctx, updateDownloadTimeout)
+	defer cancel()
+
+	if err := downloadToFile(dlCtx, httpClient, info.AssetURL, installerPath, maxUpdateAssetBytes); err != nil {
+		return fmt.Errorf("download update asset: %w", err)
+	}
+
+	sumsContent, err := downloadBytes(dlCtx, httpClient, info.ChecksumURL, maxChecksumBytes)
+	if err != nil {
+		return fmt.Errorf("download checksum manifest: %w", err)
+	}
+
+	if err := verifySHA256(installerPath, info.AssetName, sumsContent); err != nil {
+		return err
+	}
+
+	execPath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate current executable: %w", err)
+	}
+
+	if err := s.applyUpdateFn(ctx, installerPath, execPath); err != nil {
+		return fmt.Errorf("apply update: %w", err)
+	}
+
+	// 安装进程已独立接管临时目录中的安装包，交由安装器完成后清理。
+	keepTempDir = true
+	s.desktop.Quit()
+	return nil
+}
+
+// selectReleaseAsset 按目标系统与架构后缀匹配对应安装包资产，同时提取官方 SHA256SUMS.txt 下载地址。
+func selectReleaseAsset(assets []githubAsset, goos, goarch string) (githubAsset, string, error) {
+	suffix, ok := releaseAssetSuffix(goos, goarch)
+	if !ok {
+		return githubAsset{}, "", fmt.Errorf("platform %s/%s: %w", goos, goarch, ErrUnsupportedOS)
+	}
+
+	var matched githubAsset
+	foundAsset := false
+	var checksumURL string
+
+	for _, item := range assets {
+		name := strings.TrimSpace(item.Name)
+		dlURL := strings.TrimSpace(item.BrowserDownloadURL)
+		if name == "" || dlURL == "" {
+			continue
+		}
+		if name == checksumAssetName {
+			checksumURL = dlURL
+			continue
+		}
+		if !foundAsset && strings.HasSuffix(name, suffix) {
+			matched = item
+			foundAsset = true
+		}
+	}
+
+	if !foundAsset {
+		return githubAsset{}, "", fmt.Errorf("asset suffix %q: %w", suffix, ErrReleaseAssetNotFound)
+	}
+	if checksumURL == "" {
+		return githubAsset{}, "", fmt.Errorf("missing %s: %w", checksumAssetName, ErrChecksumNotFound)
+	}
+	return matched, checksumURL, nil
+}
+
+func releaseAssetSuffix(goos, goarch string) (string, bool) {
+	switch goos + "/" + goarch {
+	case "darwin/arm64":
+		return "-darwin-arm64.dmg", true
+	case "darwin/amd64":
+		return "-darwin-amd64.dmg", true
+	case "windows/amd64":
+		return "-windows-amd64-setup.exe", true
+	case "windows/arm64":
+		return "-windows-arm64-setup.exe", true
+	case "linux/amd64":
+		return "_amd64.deb", true
+	case "linux/arm64":
+		return "_arm64.deb", true
+	default:
+		return "", false
+	}
+}
+
+// verifySHA256 解析 SHA256SUMS.txt 清单并流式计算本地文件摘要，缺失条目或摘要不一致时一律显式报错。
+func verifySHA256(filePath, assetName string, sumsContent []byte) error {
+	expected, err := lookupExpectedSHA256(assetName, sumsContent)
+	if err != nil {
+		return err
+	}
+
+	f, err := os.Open(filePath)
+	if err != nil {
+		return fmt.Errorf("open downloaded asset: %w", err)
+	}
+	defer f.Close()
+
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, f); err != nil {
+		return fmt.Errorf("hash downloaded asset: %w", err)
+	}
+	actual := hex.EncodeToString(hasher.Sum(nil))
+	if actual != expected {
+		return fmt.Errorf("verify %s (got %s, want %s): %w", assetName, actual, expected, ErrChecksumMismatch)
+	}
+	return nil
+}
+
+func lookupExpectedSHA256(assetName string, sumsContent []byte) (string, error) {
+	target := strings.TrimSpace(assetName)
+	scanner := bufio.NewScanner(bytes.NewReader(sumsContent))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		digest := strings.ToLower(fields[0])
+		if len(digest) != sha256.Size*2 {
+			continue
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			continue
+		}
+		name := strings.TrimPrefix(fields[1], "*")
+		name = strings.TrimPrefix(name, "./")
+		if name == target {
+			return digest, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("scan checksum manifest: %w", err)
+	}
+	return "", fmt.Errorf("checksum for %q: %w", target, ErrChecksumNotFound)
+}
+
+func buildUpdateHTTPClient(base *http.Client, proxyURL string, timeout time.Duration) (*http.Client, error) {
+	trimmedProxy := strings.TrimSpace(proxyURL)
+	var proxyFn func(*http.Request) (*url.URL, error)
+	if trimmedProxy != "" {
+		parsed, err := url.Parse(trimmedProxy)
+		if err != nil || parsed.Host == "" {
+			return nil, fmt.Errorf("parse proxy url %q: %w", trimmedProxy, err)
+		}
+		proxyFn = http.ProxyURL(parsed)
+	}
+
+	src := base
+	if src == nil {
+		src = &http.Client{Timeout: timeout}
+	}
+
+	var baseTransport *http.Transport
+	switch tr := src.Transport.(type) {
+	case nil:
+		defTr, ok := http.DefaultTransport.(*http.Transport)
+		if ok {
+			baseTransport = defTr.Clone()
+		} else {
+			baseTransport = &http.Transport{}
+		}
+	case *http.Transport:
+		baseTransport = tr.Clone()
+	default:
+		if trimmedProxy == "" {
+			cloned := *src
+			if cloned.Timeout == 0 {
+				cloned.Timeout = timeout
+			}
+			return &cloned, nil
+		}
+		return nil, errors.New("custom transport does not support proxy override")
+	}
+
+	// 显式覆写 Proxy，防止直连模式意外继承环境变量代理。
+	baseTransport.Proxy = proxyFn
+	cloned := *src
+	cloned.Transport = baseTransport
+	cloned.Timeout = timeout
+	return &cloned, nil
+}
+
+func downloadToFile(ctx context.Context, client *http.Client, rawURL, destPath string, maxBytes int64) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return fmt.Errorf("build download request: %w", err)
+	}
+	req.Header.Set("User-Agent", "Kite-Updater")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("http get: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected http status %d", resp.StatusCode)
+	}
+
+	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("create destination file: %w", err)
+	}
+
+	limited := io.LimitReader(resp.Body, maxBytes+1)
+	written, copyErr := io.Copy(out, limited)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return fmt.Errorf("stream asset to disk: %w", copyErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close destination file: %w", closeErr)
+	}
+	if written > maxBytes {
+		return fmt.Errorf("asset size %d > %d: %w", written, maxBytes, ErrUpdateAssetTooLarge)
+	}
+	return nil
+}
+
+func downloadBytes(ctx context.Context, client *http.Client, rawURL string, maxBytes int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build download request: %w", err)
+	}
+	req.Header.Set("User-Agent", "Kite-Updater")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("http get: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected http status %d", resp.StatusCode)
+	}
+
+	limited := io.LimitReader(resp.Body, maxBytes+1)
+	data, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, fmt.Errorf("read response body: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("response size %d > %d: %w", len(data), maxBytes, ErrUpdateAssetTooLarge)
+	}
+	return data, nil
 }
 
 // OpenReleaseURL 校验链接属于官方 GitHub 仓库前缀后，调用系统默认浏览器打开对应发布页。

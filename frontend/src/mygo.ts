@@ -113,7 +113,7 @@ export interface TrafficBucket {
   connections: number;
 }
 
-/** UpdateInfo 描述 GitHub Release 最新版本检查结果，供设置页展示升级提示。 */
+/** UpdateInfo 描述 GitHub Release 最新版本检查结果，供设置页展示升级提示与一键安装。 */
 export interface UpdateInfo {
   currentVersion: string;
   latestVersion: string;
@@ -121,6 +121,10 @@ export interface UpdateInfo {
   releaseUrl: string;
   publishedAt?: string;
   notes?: string;
+  assetName: string;
+  assetUrl: string;
+  assetSize: number;
+  checksumUrl: string;
 }
 
 /** UpdateSettingsRequest 描述设置页的增量更新请求，仅非空指针字段会覆盖对应持久化设置。 */
@@ -172,6 +176,10 @@ export const KiteService = {
   /** InstallHelper 定位打包资源或同目录的 kite-helper 可执行文件并触发系统级特权安装；若安装前 Core 正在运行，等待新 Helper 就绪后自动恢复连接。 */
   installHelper(): Promise<void> {
     return call("KiteService.InstallHelper");
+  },
+  /** InstallUpdate 下载当前平台对应的最新安装包并执行强制 SHA-256 校验，通过后拉起平台安装器并触发应用退出重启。 */
+  installUpdate(useProxy: boolean): Promise<void> {
+    return call("KiteService.InstallUpdate", useProxy);
   },
   /** ListSubscriptions 列出全部订阅源及其 Draft/Applied 状态。 */
   listSubscriptions(): Promise<SubscriptionItem[]> {

@@ -23,7 +23,7 @@ import (
 
 const (
 	appName      = "Kite"
-	appVersion   = "0.0.2-alpha.3"
+	appVersion   = "0.0.2-alpha.4"
 	windowWidth  = 1040
 	windowHeight = 720
 	minWidth     = 820
@@ -84,6 +84,12 @@ func run(args []string) error {
 	ipcClient := ipc.NewClient(*socketAddr)
 	defer ipcClient.CloseIdleConnections()
 
+	var quitting atomic.Bool
+	quitUI := func() {
+		quitting.Store(true)
+		mygo.App.Quit()
+	}
+
 	var mainWin *mygo.Window
 	desktop := desktopRuntime{
 		parentWindow: func() *mygo.Window {
@@ -92,6 +98,7 @@ func run(args []string) error {
 			}
 			return mygo.FocusedWindow()
 		},
+		quit: quitUI,
 	}
 
 	fetcher := subscription.NewFetcher(nil)
@@ -128,7 +135,6 @@ func run(args []string) error {
 	appCtx, cancelApp := context.WithCancel(context.Background())
 	defer cancelApp()
 
-	var quitting atomic.Bool
 	var bgWG sync.WaitGroup
 	var trayCtrl *app.TrayController
 
@@ -139,11 +145,6 @@ func run(args []string) error {
 		mainWin.Show()
 		mainWin.Focus()
 		mygo.App.Focus()
-	}
-
-	quitUI := func() {
-		quitting.Store(true)
-		mygo.App.Quit()
 	}
 
 	mygo.App.WhenReady(func() {
@@ -232,6 +233,7 @@ func resolveDataDir(explicit string) (string, error) {
 // desktopRuntime 将桌面宿主能力绑定到真实 mygo 窗口与原生对话框，使文件选择框以原生 Sheet 形式挂载到主窗口。
 type desktopRuntime struct {
 	parentWindow func() *mygo.Window
+	quit         func()
 }
 
 var _ app.DesktopRuntime = desktopRuntime{}
@@ -278,4 +280,12 @@ func (d desktopRuntime) PickSubscriptionFile(ctx context.Context) (string, error
 		return "", nil
 	}
 	return paths[0], nil
+}
+
+func (d desktopRuntime) Quit() {
+	if d.quit != nil {
+		d.quit()
+		return
+	}
+	mygo.App.Quit()
 }

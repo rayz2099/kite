@@ -123,7 +123,7 @@ type ActivitySnapshot struct {
 	ByPolicy          []TrafficBucket     `json:"byPolicy"`
 }
 
-// UpdateInfo 描述 GitHub Release 最新版本检查结果，供设置页展示升级提示。
+// UpdateInfo 描述 GitHub Release 最新版本检查结果，供设置页展示升级提示与一键安装。
 type UpdateInfo struct {
 	CurrentVersion string `json:"currentVersion"`
 	LatestVersion  string `json:"latestVersion"`
@@ -131,4 +131,8 @@ type UpdateInfo struct {
 	ReleaseURL     string `json:"releaseUrl"`
 	PublishedAt    string `json:"publishedAt,omitempty"`
 	Notes          string `json:"notes,omitempty"`
+	AssetName      string `json:"assetName"`
+	AssetURL       string `json:"assetUrl"`
+	AssetSize      int64  `json:"assetSize"`
+	ChecksumURL    string `json:"checksumUrl"`
 }

@@ -164,5 +164,7 @@ export const zh: Messages = {
   "settings.checkUpdate": "检查更新",
   "settings.checkingUpdate": "检查中...",
   "settings.upToDate": "已是最新",
+  "settings.installUpdate": "立即更新",
+  "settings.installingUpdate": "正在更新...",
   "settings.openRelease": "下载 {version}",
 };

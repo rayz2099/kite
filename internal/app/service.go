@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,7 +23,7 @@ import (
 
 const (
 	// DefaultVersion 为 Kite 桌面端与内置服务的默认版本号。
-	DefaultVersion = "0.0.2-alpha.3"
+	DefaultVersion = "0.0.2-alpha.4"
 
 	modeRule   = "rule"
 	modeGlobal = "global"
@@ -60,30 +61,34 @@ type Config struct {
 	InstallFn     func(ctx context.Context, binaryPath string) error
 	UninstallFn   func(ctx context.Context) error
 	IsInstalled   func() bool
-	UpdateAPIURL  string
-	OpenURLFn     func(ctx context.Context, rawURL string) error
-	OnStateChange func()
+	UpdateAPIURL     string
+	UpdateHTTPClient *http.Client
+	OpenURLFn        func(ctx context.Context, rawURL string) error
+	ApplyUpdateFn    func(ctx context.Context, installerPath, currentExecPath string) error
+	OnStateChange    func()
 }
 
 // KiteService 是暴露给 mygo WebView 与原生托盘的 GUI 应用服务，负责编排订阅、Profile 与 Helper IPC。
 type KiteService struct {
-	ipc           *ipc.Client
-	store         *profile.Store
-	fetcher       *subscription.Fetcher
-	logger        *slog.Logger
-	platform      string
-	version       string
-	helperBinary  string
-	logDir        string
-	guiLogPath    string
-	helperLogPath string
-	setLogLevel   func(level string) error
-	desktop       DesktopRuntime
-	installFn     func(ctx context.Context, binaryPath string) error
-	uninstallFn   func(ctx context.Context) error
-	isInstalled   func() bool
-	updateAPIURL  string
-	openURLFn     func(ctx context.Context, rawURL string) error
+	ipc              *ipc.Client
+	store            *profile.Store
+	fetcher          *subscription.Fetcher
+	logger           *slog.Logger
+	platform         string
+	version          string
+	helperBinary     string
+	logDir           string
+	guiLogPath       string
+	helperLogPath    string
+	setLogLevel      func(level string) error
+	desktop          DesktopRuntime
+	installFn        func(ctx context.Context, binaryPath string) error
+	uninstallFn      func(ctx context.Context) error
+	isInstalled      func() bool
+	updateAPIURL     string
+	updateHTTPClient *http.Client
+	openURLFn        func(ctx context.Context, rawURL string) error
+	applyUpdateFn    func(ctx context.Context, installerPath, currentExecPath string) error
 
 	hookMu        sync.RWMutex
 	onStateChange func()
@@ -126,6 +131,10 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 	if openURLFn == nil {
 		openURLFn = openBrowserURL
 	}
+	applyUpdateFn := cfg.ApplyUpdateFn
+	if applyUpdateFn == nil {
+		applyUpdateFn = applyDownloadedUpdate
+	}
 
 	guiLogPath := strings.TrimSpace(cfg.GUILogPath)
 	if guiLogPath == "" {
@@ -159,10 +168,12 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 		desktop:       desktop,
 		installFn:     installFn,
 		uninstallFn:   uninstallFn,
-		isInstalled:   isInstalled,
-		updateAPIURL:  updateAPIURL,
-		openURLFn:     openURLFn,
-		onStateChange: cfg.OnStateChange,
+		isInstalled:      isInstalled,
+		updateAPIURL:     updateAPIURL,
+		updateHTTPClient: cfg.UpdateHTTPClient,
+		openURLFn:        openURLFn,
+		applyUpdateFn:    applyUpdateFn,
+		onStateChange:    cfg.OnStateChange,
 	}, nil
 }
 

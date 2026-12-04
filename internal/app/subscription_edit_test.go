@@ -270,26 +270,8 @@ func TestShowTraySpeedDefaultAndToggle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings error = %v", err)
 	}
-	if !initial.ShowTraySpeed {
-		t.Fatalf("expected default ShowTraySpeed = true, got false")
-	}
-
-	off := false
-	disabled, err := h.svc.UpdateSettings(ctx, UpdateSettingsRequest{ShowTraySpeed: &off})
-	if err != nil {
-		t.Fatalf("UpdateSettings(off) error = %v", err)
-	}
-	if disabled.ShowTraySpeed {
-		t.Fatalf("expected ShowTraySpeed = false after toggle off")
-	}
-
-	// 再次读取验证持久化未被默认值覆盖。
-	reloaded, err := h.svc.GetSettings(ctx)
-	if err != nil {
-		t.Fatalf("GetSettings(reloaded) error = %v", err)
-	}
-	if reloaded.ShowTraySpeed {
-		t.Fatalf("expected persisted ShowTraySpeed = false, got true")
+	if initial.ShowTraySpeed {
+		t.Fatalf("expected default ShowTraySpeed = false, got true")
 	}
 
 	on := true
@@ -299,6 +281,24 @@ func TestShowTraySpeedDefaultAndToggle(t *testing.T) {
 	}
 	if !enabled.ShowTraySpeed {
 		t.Fatalf("expected ShowTraySpeed = true after toggle on")
+	}
+
+	// 再次读取验证持久化未被默认值覆盖。
+	reloaded, err := h.svc.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings(reloaded) error = %v", err)
+	}
+	if !reloaded.ShowTraySpeed {
+		t.Fatalf("expected persisted ShowTraySpeed = true, got false")
+	}
+
+	off := false
+	disabled, err := h.svc.UpdateSettings(ctx, UpdateSettingsRequest{ShowTraySpeed: &off})
+	if err != nil {
+		t.Fatalf("UpdateSettings(off) error = %v", err)
+	}
+	if disabled.ShowTraySpeed {
+		t.Fatalf("expected ShowTraySpeed = false after toggle off")
 	}
 }
 

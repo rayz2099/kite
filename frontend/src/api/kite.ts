@@ -222,6 +222,11 @@ export async function checkUpdate(useProxy: boolean): Promise<UpdateInfo> {
   return KiteService.checkUpdate(useProxy);
 }
 
+/** 下载最新版本安装包并校验 SHA-256 后自动安装重启，支持直连或走本地代理。 */
+export async function installUpdate(useProxy: boolean): Promise<void> {
+  return KiteService.installUpdate(useProxy);
+}
+
 /** 使用系统默认浏览器打开官方 GitHub Release 页面。 */
 export async function openReleaseURL(rawURL: string): Promise<void> {
   return KiteService.openReleaseURL(rawURL);

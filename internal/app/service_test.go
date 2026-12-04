@@ -258,6 +258,7 @@ type fakeDesktopRuntime struct {
 	pickedFilePath string
 	pickFileErr    error
 	pickFileCalls  int
+	quitCalls      int
 }
 
 func (f *fakeDesktopRuntime) OpenAtLogin() bool {
@@ -301,6 +302,12 @@ func (f *fakeDesktopRuntime) PickSubscriptionFile(_ context.Context) (string, er
 		return "", f.pickFileErr
 	}
 	return f.pickedFilePath, nil
+}
+
+func (f *fakeDesktopRuntime) Quit() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.quitCalls++
 }
 
 type testHarness struct {

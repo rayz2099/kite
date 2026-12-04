@@ -9,9 +9,9 @@ import {
   getSettings,
   getState,
   installHelper,
+  installUpdate,
   listSubscriptions,
   openLogDir,
-  openReleaseURL,
   recentLogs,
   refreshSubscription,
   selectOutbound,
@@ -58,7 +58,7 @@ const INITIAL_SETTINGS: Settings = {
   language: "system",
   launchAtLogin: false,
   autoStartProxy: false,
-  showTraySpeed: true,
+  showTraySpeed: false,
   tunEnabled: false,
   systemProxyEnabled: false,
   mixedPort: 1088,
@@ -66,7 +66,7 @@ const INITIAL_SETTINGS: Settings = {
   logLevel: "error",
   logDir: "",
   helperLogPath: "",
-  version: "v0.0.2-alpha.3",
+  version: "v0.0.2-alpha.4",
 };
 
 function toErrorMessage(err: unknown): string {
@@ -89,7 +89,7 @@ export function App() {
   const { setLocalePref, t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>("activity");
   const [state, setState] = useState<AppState>({
-    version: "v0.0.2-alpha.3",
+    version: "v0.0.2-alpha.4",
     helperVersion: "",
     helperNeedsUpdate: false,
     systemProxyEnabled: false,
@@ -417,12 +417,16 @@ export function App() {
     }
   }
 
-  async function handleOpenReleaseURL(rawURL: string) {
+  /** 触发应用内下载校验并安装最新版本，失败时在顶部错误横幅中提示。 */
+  async function handleInstallUpdate() {
+    setBusyAction("install-update");
     setErrorMsg(null);
     try {
-      await openReleaseURL(rawURL);
+      await installUpdate(state.core.running);
     } catch (err) {
       setErrorMsg(toErrorMessage(err));
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -452,7 +456,7 @@ export function App() {
     }
   }
 
-  const version = state.version || settings.version || "v0.0.2-alpha.3";
+  const version = state.version || settings.version || "v0.0.2-alpha.4";
 
   return (
     <AppShell
@@ -588,7 +592,7 @@ export function App() {
           onOpenLogDir={() => void handleOpenLogDir()}
           onFetchLogs={handleFetchLogs}
           onCheckUpdate={(useProxy) => void handleCheckUpdate(useProxy)}
-          onOpenReleaseURL={(rawURL) => void handleOpenReleaseURL(rawURL)}
+          onInstallUpdate={() => void handleInstallUpdate()}
         />
       )}
     </AppShell>

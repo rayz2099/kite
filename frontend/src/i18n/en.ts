@@ -162,6 +162,8 @@ export const en = {
   "settings.checkUpdate": "Check Update",
   "settings.checkingUpdate": "Checking...",
   "settings.upToDate": "Up to Date",
+  "settings.installUpdate": "Update Now",
+  "settings.installingUpdate": "Updating...",
   "settings.openRelease": "Open {version}",
 } as const;
 

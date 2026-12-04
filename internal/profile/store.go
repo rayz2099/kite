@@ -108,10 +108,10 @@ type State struct {
 	ShowTraySpeed      *bool  `json:"showTraySpeed,omitempty"`
 }
 
-// ShowTraySpeedEnabled 返回菜单栏网速显示开关，未配置时默认开启。
+// ShowTraySpeedEnabled 返回菜单栏网速显示开关，未配置时默认关闭以保持托盘简洁。
 func (st State) ShowTraySpeedEnabled() bool {
 	if st.ShowTraySpeed == nil {
-		return true
+		return false
 	}
 	return *st.ShowTraySpeed
 }
@@ -680,7 +680,7 @@ func NormalizeState(st State) (State, error) {
 	}
 
 	if st.ShowTraySpeed == nil {
-		showSpeed := true
+		showSpeed := false
 		st.ShowTraySpeed = &showSpeed
 	}
 
@@ -688,7 +688,7 @@ func NormalizeState(st State) (State, error) {
 }
 
 func defaultState() State {
-	showSpeed := true
+	showSpeed := false
 	return State{
 		Theme:         DefaultTheme,
 		Language:      DefaultLanguage,
@@ -716,7 +716,7 @@ func applyStateDefaults(st State) State {
 		st.LogLevel = DefaultLogLevel
 	}
 	if st.ShowTraySpeed == nil {
-		showSpeed := true
+		showSpeed := false
 		st.ShowTraySpeed = &showSpeed
 	}
 	return st
