@@ -1,0 +1,596 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileCode2,
+  FolderOpen,
+  Globe,
+  Hash,
+  Languages,
+  Loader2,
+  Monitor,
+  Moon,
+  Network,
+  Palette,
+  Power,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Sun,
+  Terminal,
+  Trash2,
+  Zap,
+} from "lucide-react";
+import type {
+  CoreStatus,
+  LogLevel,
+  LogSource,
+  Settings,
+  ThemePref,
+  UpdateInfo,
+  UpdateSettingsRequest,
+} from "../api/kite";
+import { GlassSwitch } from "../components/GlassSwitch";
+import { KiteLogo } from "../components/KiteLogo";
+import { useI18n, type LocalePref, type MessageKey } from "../i18n";
+
+interface SettingsPageProps {
+  settings: Settings;
+  core: CoreStatus;
+  busyAction: string | null;
+  updateInfo: UpdateInfo | null;
+  checkingUpdate: boolean;
+  onUpdateSettings: (req: UpdateSettingsRequest) => Promise<void>;
+  onToggleTUN: (enabled: boolean) => void;
+  onToggleSystemProxy: (enabled: boolean) => void;
+  onInstallHelper: () => void;
+  onUninstallHelper: () => void;
+  onOpenLogDir: () => void;
+  onFetchLogs: (source: LogSource) => Promise<string[]>;
+  onCheckUpdate: (useProxy: boolean) => void;
+  onOpenReleaseURL: (rawURL: string) => void;
+}
+
+const THEME_OPTIONS: Array<{
+  value: ThemePref;
+  labelKey: MessageKey;
+  icon: typeof Monitor;
+}> = [
+  { value: "system", labelKey: "settings.themeSystem", icon: Monitor },
+  { value: "light", labelKey: "settings.themeLight", icon: Sun },
+  { value: "dark", labelKey: "settings.themeDark", icon: Moon },
+];
+
+const LOG_LEVELS: Array<{ value: LogLevel; labelKey: MessageKey }> = [
+  { value: "info", labelKey: "settings.logInfo" },
+  { value: "debug", labelKey: "settings.logDebug" },
+];
+
+/** 设置页：采用 macOS System Settings 四分组毛玻璃卡片，图标优先且零冗长文案。 */
+export function SettingsPage({
+  settings,
+  core,
+  busyAction,
+  updateInfo,
+  checkingUpdate,
+  onUpdateSettings,
+  onToggleTUN,
+  onToggleSystemProxy,
+  onInstallHelper,
+  onUninstallHelper,
+  onOpenLogDir,
+  onFetchLogs,
+  onCheckUpdate,
+  onOpenReleaseURL,
+}: SettingsPageProps) {
+  const { localePref, setLocalePref, t } = useI18n();
+  const [portDraft, setPortDraft] = useState(String(settings.mixedPort || 1088));
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logSource, setLogSource] = useState<LogSource>("gui");
+  const [logLines, setLogLines] = useState<string[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+
+  useEffect(() => {
+    setPortDraft(String(settings.mixedPort || 1088));
+  }, [settings.mixedPort]);
+
+  const helperReady = core.helperInstalled && core.helperRunning;
+  const isSettingsBusy = busyAction === "settings";
+  const isHelperBusy = busyAction === "helper";
+
+  const parsedPort = Number.parseInt(portDraft, 10);
+  const portValid =
+    Number.isInteger(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535;
+  const portDirty = portValid && parsedPort !== settings.mixedPort;
+
+  const languageOptions: Array<{ value: LocalePref; label: string }> = [
+    { value: "system", label: t("settings.langAuto") },
+    { value: "zh", label: "中文" },
+    { value: "en", label: "EN" },
+  ];
+
+  async function commitPort() {
+    if (!portDirty) {
+      setPortDraft(String(settings.mixedPort || 1088));
+      return;
+    }
+    await onUpdateSettings({ mixedPort: parsedPort });
+  }
+
+  async function handleLanguageChange(next: LocalePref) {
+    setLocalePref(next);
+    await onUpdateSettings({ language: next });
+  }
+
+  async function loadLogs(source: LogSource) {
+    setLoadingLogs(true);
+    try {
+      const lines = await onFetchLogs(source);
+      setLogLines(lines);
+    } finally {
+      setLoadingLogs(false);
+    }
+  }
+
+  function handleToggleLogs() {
+    const nextOpen = !logsOpen;
+    setLogsOpen(nextOpen);
+    if (nextOpen) {
+      void loadLogs(logSource);
+    }
+  }
+
+  function handleSwitchLogSource(source: LogSource) {
+    setLogSource(source);
+    void loadLogs(source);
+  }
+
+  return (
+    <div className="space-y-5">
+      <header>
+        <h1 className="page-title">{t("settings.title")}</h1>
+      </header>
+
+      {/* 1. 外观与语言 */}
+      <section className="space-y-2">
+        <h2 className="meta-label px-1">{t("settings.groupAppearance")}</h2>
+        <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Palette className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.theme")}</span>
+            </div>
+            <div className="glass-well inline-flex rounded-xl p-0.5">
+              {THEME_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const active = (settings.theme || "system") === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={isSettingsBusy}
+                    title={t(opt.labelKey)}
+                    onClick={() =>
+                      void onUpdateSettings({ theme: opt.value })
+                    }
+                    className={`tactile inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      active
+                        ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{t(opt.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Languages className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.language")}</span>
+            </div>
+            <div className="glass-well inline-flex rounded-xl p-0.5">
+              {languageOptions.map((opt) => {
+                const active = localePref === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={isSettingsBusy}
+                    onClick={() => void handleLanguageChange(opt.value)}
+                    className={`tactile rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      active
+                        ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. 代理接管（本地优先覆盖订阅模板） */}
+      <section className="space-y-2">
+        <h2 className="meta-label px-1">{t("settings.groupProxy")}</h2>
+        <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Network className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.tun")}</span>
+            </div>
+            <GlassSwitch
+              checked={core.tunEnabled}
+              disabled={busyAction === "tun" || !helperReady}
+              label={t("settings.tun")}
+              onChange={onToggleTUN}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Globe className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.systemProxy")}</span>
+            </div>
+            <GlassSwitch
+              checked={core.systemProxyEnabled}
+              disabled={busyAction === "systemProxy" || !helperReady}
+              label={t("settings.systemProxy")}
+              onChange={onToggleSystemProxy}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Hash className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.mixedPort")}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={1024}
+                max={65535}
+                value={portDraft}
+                onChange={(e) => setPortDraft(e.target.value)}
+                onBlur={() => void commitPort()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.currentTarget.blur();
+                  }
+                }}
+                aria-label={t("settings.mixedPort")}
+                className={`glass-input font-mono-num w-24 rounded-xl px-2.5 py-1 text-right text-[12px] font-semibold ${
+                  !portValid ? "border-rose-500/70" : ""
+                }`}
+              />
+              {portDirty && (
+                <button
+                  type="button"
+                  disabled={isSettingsBusy}
+                  onClick={() => void commitPort()}
+                  title={t("common.save")}
+                  aria-label={t("common.save")}
+                  className="tactile flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-45"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. 系统 */}
+      <section className="space-y-2">
+        <h2 className="meta-label px-1">{t("settings.groupSystem")}</h2>
+        <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Power className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.launchAtLogin")}</span>
+            </div>
+            <GlassSwitch
+              checked={settings.launchAtLogin}
+              disabled={isSettingsBusy}
+              label={t("settings.launchAtLogin")}
+              onChange={(next) =>
+                void onUpdateSettings({ launchAtLogin: next })
+              }
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Zap className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.autoStartProxy")}</span>
+            </div>
+            <GlassSwitch
+              checked={settings.autoStartProxy}
+              disabled={isSettingsBusy}
+              label={t("settings.autoStartProxy")}
+              onChange={(next) =>
+                void onUpdateSettings({ autoStartProxy: next })
+              }
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* 4. 服务与诊断 */}
+      <section className="space-y-2">
+        <h2 className="meta-label px-1">{t("settings.groupDiagnostics")}</h2>
+        <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
+          {/* Helper 状态与安装/卸载 */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              {helperReady ? (
+                <ShieldCheck className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <ShieldAlert className="h-4 w-4 text-amber-500" />
+              )}
+              <span>{t("settings.helper")}</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  helperReady
+                    ? "bg-emerald-500/14 text-emerald-700 dark:text-emerald-300"
+                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                }`}
+              >
+                {helperReady
+                  ? t("status.running")
+                  : core.helperInstalled
+                    ? t("status.stopped")
+                    : t("status.notInstalled")}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isHelperBusy}
+                onClick={onInstallHelper}
+                title={
+                  core.helperInstalled
+                    ? t("settings.reinstall")
+                    : t("settings.install")
+                }
+                className="tactile glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] disabled:opacity-45"
+              >
+                {isHelperBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : core.helperInstalled ? (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {core.helperInstalled
+                    ? t("settings.reinstall")
+                    : t("settings.install")}
+                </span>
+              </button>
+
+              {core.helperInstalled &&
+                (confirmUninstall ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={isHelperBusy}
+                      onClick={() => {
+                        setConfirmUninstall(false);
+                        onUninstallHelper();
+                      }}
+                      className="tactile rounded-full bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
+                    >
+                      {t("common.confirm")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUninstall(false)}
+                      className="tactile glass-pill rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]"
+                    >
+                      {t("common.cancel")}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isHelperBusy}
+                    onClick={() => setConfirmUninstall(true)}
+                    title={t("settings.uninstall")}
+                    aria-label={t("settings.uninstall")}
+                    className="tactile glass-pill flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-rose-600 disabled:opacity-45 dark:hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                ))}
+            </div>
+          </div>
+
+          {/* 日志级别 */}
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <FileCode2 className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.logLevel")}</span>
+            </div>
+            <div className="glass-well inline-flex rounded-xl p-0.5">
+              {LOG_LEVELS.map((lvl) => {
+                const active = (settings.logLevel || "info") === lvl.value;
+                return (
+                  <button
+                    key={lvl.value}
+                    type="button"
+                    disabled={isSettingsBusy}
+                    onClick={() =>
+                      void onUpdateSettings({ logLevel: lvl.value })
+                    }
+                    className={`tactile rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      active
+                        ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {t(lvl.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 日志目录与可折叠日志查看器 */}
+          <div className="px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 text-[13px] font-medium">
+                <Terminal className="h-4 w-4 text-[var(--text-secondary)]" />
+                <span>{t("settings.logs")}</span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenLogDir}
+                  title={settings.logDir || t("settings.openLogDir")}
+                  className="tactile glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)]"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>{t("settings.openLogDir")}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleLogs}
+                  aria-expanded={logsOpen}
+                  className="tactile glass-pill inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)]"
+                >
+                  <span>{t("settings.recentLogs")}</span>
+                  {logsOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {logsOpen && (
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="glass-well inline-flex rounded-xl p-0.5">
+                    {(["gui", "helper"] as LogSource[]).map((src) => {
+                      const active = logSource === src;
+                      return (
+                        <button
+                          key={src}
+                          type="button"
+                          onClick={() => handleSwitchLogSource(src)}
+                          className={`tactile rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                            active
+                              ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {src === "gui"
+                            ? t("settings.logGui")
+                            : t("settings.logHelper")}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={loadingLogs}
+                    onClick={() => void loadLogs(logSource)}
+                    title={t("settings.refreshLogs")}
+                    aria-label={t("settings.refreshLogs")}
+                    className="tactile glass-pill flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${
+                        loadingLogs ? "animate-spin" : ""
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <pre className="glass-well font-mono-num selectable max-h-56 overflow-auto rounded-xl p-3 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  {logLines.length > 0
+                    ? logLines.join("\n")
+                    : t("settings.noLogs")}
+                </pre>
+              </div>
+            )}
+          </div>
+
+          {/* 底部品牌版本与 GitHub Release 检查更新行 */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-[12px] text-[var(--text-muted)]">
+            <div className="flex items-center gap-2">
+              <KiteLogo className="h-4 w-4 text-[var(--text-primary)]" />
+              <span className="font-semibold text-[var(--text-secondary)]">
+                Kite
+              </span>
+              <span className="font-mono-num">
+                {settings.version || "v0.0.1"}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {updateInfo?.hasUpdate && (
+                <button
+                  type="button"
+                  onClick={() => onOpenReleaseURL(updateInfo.releaseUrl)}
+                  title={t("settings.openRelease", {
+                    version: updateInfo.latestVersion,
+                  })}
+                  className="tactile inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-500/24 dark:text-sky-300"
+                >
+                  <span className="font-mono-num">
+                    {updateInfo.latestVersion}
+                  </span>
+                  <ArrowUpRight className="h-3 w-3" />
+                </button>
+              )}
+
+              {updateInfo && !updateInfo.hasUpdate && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/14 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>{t("settings.upToDate")}</span>
+                </span>
+              )}
+
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={() => onCheckUpdate(core.running)}
+                title={t("settings.checkUpdate")}
+                className="tactile glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] disabled:opacity-45"
+              >
+                {checkingUpdate ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
+                <span>
+                  {checkingUpdate
+                    ? t("settings.checkingUpdate")
+                    : t("settings.checkUpdate")}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

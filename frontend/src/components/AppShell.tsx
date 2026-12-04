@@ -1,0 +1,236 @@
+import type { ReactNode } from "react";
+import {
+  Activity,
+  GitFork,
+  LayoutGrid,
+  Loader2,
+  Rss,
+  SlidersHorizontal,
+} from "lucide-react";
+import type { CoreStatus } from "../api/kite";
+import { useI18n, type MessageKey } from "../i18n";
+import { KiteLogo } from "./KiteLogo";
+
+export type NavTab =
+  | "activity"
+  | "overview"
+  | "policies"
+  | "sources"
+  | "settings";
+
+interface AppShellProps {
+  activeTab: NavTab;
+  onSelectTab: (tab: NavTab) => void;
+  core: CoreStatus;
+  version: string;
+  busyAction: string | null;
+  onToggleSystemProxy: (enabled: boolean) => void;
+  onToggleTUN: (enabled: boolean) => void;
+  onInstallHelper: () => void;
+  children: ReactNode;
+}
+
+interface NavItem {
+  id: NavTab;
+  labelKey: MessageKey;
+  icon: typeof LayoutGrid;
+}
+
+const PROXY_NAV_ITEMS: NavItem[] = [
+  { id: "policies", labelKey: "nav.policies", icon: GitFork },
+  { id: "sources", labelKey: "nav.sources", icon: Rss },
+];
+
+/** 桌面主壳：复刻 Surge macOS 分组毛玻璃侧边栏与顶部浮动状态/接管胶囊栏。 */
+export function AppShell({
+  activeTab,
+  onSelectTab,
+  core,
+  version,
+  busyAction,
+  onToggleSystemProxy,
+  onToggleTUN,
+  onInstallHelper,
+  children,
+}: AppShellProps) {
+  const { t } = useI18n();
+  const helperReady = core.helperInstalled && core.helperRunning;
+  const isTunBusy = busyAction === "tun";
+  const isSysProxyBusy = busyAction === "systemProxy";
+  const isHelperBusy = busyAction === "helper";
+
+  function renderNavButton(item: NavItem) {
+    const Icon = item.icon;
+    const active = activeTab === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => onSelectTab(item.id)}
+        className={`tactile group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium ${
+          active
+            ? "glass-pill text-[var(--text-primary)]"
+            : "text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        <Icon
+          className={`h-4 w-4 shrink-0 stroke-[1.75] ${
+            active
+              ? "text-[var(--text-primary)]"
+              : "text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]"
+          }`}
+        />
+        <span className="truncate">{t(item.labelKey)}</span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex h-full w-full overflow-hidden bg-transparent text-[var(--text-primary)]">
+      {/* 左侧 Surge macOS 风格毛玻璃侧边栏 */}
+      <aside className="glass-sidebar flex w-[200px] shrink-0 flex-col">
+        {/* 顶部预留 macOS 红绿灯安全区并支持窗口拖拽 */}
+        <div className="drag-region h-11 shrink-0" />
+
+        {/* 分组导航 */}
+        <nav className="no-drag flex-1 px-2.5 pt-1">
+          <div className="space-y-0.5">
+            {renderNavButton({
+              id: "activity",
+              labelKey: "nav.activity",
+              icon: Activity,
+            })}
+            {renderNavButton({
+              id: "overview",
+              labelKey: "nav.overview",
+              icon: LayoutGrid,
+            })}
+          </div>
+
+          <div className="px-3 pb-1 pt-4 text-[11px] font-medium text-[var(--text-muted)]">
+            {t("nav.groupProxies")}
+          </div>
+          <div className="space-y-0.5">
+            {PROXY_NAV_ITEMS.map(renderNavButton)}
+          </div>
+        </nav>
+
+        {/* 底部固定设置入口与品牌版本栏 */}
+        <div className="no-drag border-t border-[var(--glass-divider)] px-2.5 pb-3 pt-2.5">
+          {renderNavButton({
+            id: "settings",
+            labelKey: "nav.settings",
+            icon: SlidersHorizontal,
+          })}
+
+          <div className="mt-2.5 flex items-center justify-between px-2.5 text-[11px] text-[var(--text-muted)]">
+            <div className="flex min-w-0 items-center gap-2">
+              <KiteLogo className="h-4 w-4 shrink-0 text-[var(--text-primary)]" />
+              <span className="truncate font-semibold tracking-tight text-[var(--text-secondary)]">
+                Kite
+              </span>
+              <span
+                title={
+                  helperReady
+                    ? t("status.running")
+                    : t("status.helperOffline")
+                }
+                className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                  helperReady ? "bg-emerald-500" : "bg-amber-500"
+                }`}
+              />
+            </div>
+            <span className="font-mono-num shrink-0 text-[10px]">
+              {version}
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      {/* 右侧通透主画布与顶部浮动控制胶囊 */}
+      <div className="glass-canvas flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="drag-region flex h-11 shrink-0 items-center justify-between px-6">
+          {/* 左侧状态胶囊：服务离线时可直接点击触发安装 */}
+          {!helperReady ? (
+            <button
+              type="button"
+              disabled={isHelperBusy}
+              onClick={onInstallHelper}
+              title={t("topbar.installHelperHint")}
+              className="no-drag tactile glass-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-medium text-amber-700 disabled:opacity-50 dark:text-amber-300"
+            >
+              {isHelperBusy ? (
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              ) : (
+                <span className="h-2 w-2 rounded-full bg-amber-500" />
+              )}
+              <span>{t("status.helperOffline")}</span>
+            </button>
+          ) : (
+            <div className="no-drag glass-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  core.running
+                    ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.55)]"
+                    : "bg-zinc-400 dark:bg-zinc-500"
+                }`}
+              />
+              <span>
+                {core.running ? t("status.active") : t("status.stopped")}
+              </span>
+            </div>
+          )}
+
+          {/* 右侧 Surge macOS 标志性双浮动接管开关胶囊 */}
+          <div className="no-drag flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isSysProxyBusy || !helperReady}
+              onClick={() => onToggleSystemProxy(!core.systemProxyEnabled)}
+              aria-pressed={core.systemProxyEnabled}
+              className="tactile glass-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {isSysProxyBusy ? (
+                <Loader2 className="h-2.5 w-2.5 animate-spin text-[var(--text-muted)]" />
+              ) : (
+                <span
+                  className={`h-2 w-2 rounded-full transition-colors ${
+                    core.systemProxyEnabled
+                      ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.55)]"
+                      : "bg-zinc-400/70 dark:bg-zinc-500/70"
+                  }`}
+                />
+              )}
+              <span>{t("topbar.systemProxy")}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isTunBusy || !helperReady}
+              onClick={() => onToggleTUN(!core.tunEnabled)}
+              aria-pressed={core.tunEnabled}
+              className="tactile glass-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {isTunBusy ? (
+                <Loader2 className="h-2.5 w-2.5 animate-spin text-[var(--text-muted)]" />
+              ) : (
+                <span
+                  className={`h-2 w-2 rounded-full transition-colors ${
+                    core.tunEnabled
+                      ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.55)]"
+                      : "bg-zinc-400/70 dark:bg-zinc-500/70"
+                  }`}
+                />
+              )}
+              <span>{t("topbar.tunMode")}</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2">
+          <div className="mx-auto max-w-4xl">{children}</div>
+        </main>
+      </div>
+    </div>
+  );
+}

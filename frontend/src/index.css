@@ -1,0 +1,304 @@
+@import "tailwindcss";
+
+/* 允许通过 <html class="dark"> 精确控制暗色主题，同时在 system 模式下同步系统偏好 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+    font-family:
+      -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+      "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+
+    /* Apple Liquid Glass — Light tokens (透出原生 VibrancyGlass) */
+    --glass-sidebar: rgba(242, 244, 248, 0.56);
+    --glass-canvas: rgba(247, 248, 251, 0.42);
+    --glass-card: rgba(255, 255, 255, 0.72);
+    --glass-card-hover: rgba(255, 255, 255, 0.86);
+    --glass-subtle: rgba(15, 23, 42, 0.045);
+    --glass-subtle-hover: rgba(15, 23, 42, 0.08);
+    --glass-pill: rgba(255, 255, 255, 0.64);
+    --glass-pill-hover: rgba(255, 255, 255, 0.86);
+    --glass-input: rgba(255, 255, 255, 0.68);
+    --glass-border: rgba(15, 23, 42, 0.075);
+    --glass-border-strong: rgba(15, 23, 42, 0.12);
+    --glass-specular: rgba(255, 255, 255, 0.85);
+    --glass-divider: rgba(15, 23, 42, 0.07);
+    --glass-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.04),
+      0 8px 24px -6px rgba(15, 23, 42, 0.06),
+      inset 0 1px 0 rgba(255, 255, 255, 0.82);
+    --glass-shadow-pill:
+      0 1px 2px rgba(15, 23, 42, 0.05),
+      inset 0 1px 0 rgba(255, 255, 255, 0.78);
+    --text-primary: #111318;
+    --text-secondary: #5c6370;
+    --text-muted: #8a92a0;
+  }
+
+  /* 系统暗色且未显式指定浅色时生效，避免首屏闪烁 */
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light) {
+      --glass-sidebar: rgba(24, 25, 30, 0.54);
+      --glass-canvas: rgba(16, 17, 21, 0.44);
+      --glass-card: rgba(38, 40, 48, 0.56);
+      --glass-card-hover: rgba(48, 50, 60, 0.68);
+      --glass-subtle: rgba(255, 255, 255, 0.065);
+      --glass-subtle-hover: rgba(255, 255, 255, 0.11);
+      --glass-pill: rgba(255, 255, 255, 0.085);
+      --glass-pill-hover: rgba(255, 255, 255, 0.14);
+      --glass-input: rgba(255, 255, 255, 0.07);
+      --glass-border: rgba(255, 255, 255, 0.1);
+      --glass-border-strong: rgba(255, 255, 255, 0.16);
+      --glass-specular: rgba(255, 255, 255, 0.16);
+      --glass-divider: rgba(255, 255, 255, 0.08);
+      --glass-shadow:
+        0 2px 6px rgba(0, 0, 0, 0.28),
+        0 14px 32px -10px rgba(0, 0, 0, 0.42),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --glass-shadow-pill:
+        0 1px 3px rgba(0, 0, 0, 0.25),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --text-primary: #f4f6fa;
+      --text-secondary: #a1a8b5;
+      --text-muted: #707887;
+    }
+  }
+
+  :root.dark {
+    --glass-sidebar: rgba(24, 25, 30, 0.54);
+    --glass-canvas: rgba(16, 17, 21, 0.44);
+    --glass-card: rgba(38, 40, 48, 0.56);
+    --glass-card-hover: rgba(48, 50, 60, 0.68);
+    --glass-subtle: rgba(255, 255, 255, 0.065);
+    --glass-subtle-hover: rgba(255, 255, 255, 0.11);
+    --glass-pill: rgba(255, 255, 255, 0.085);
+    --glass-pill-hover: rgba(255, 255, 255, 0.14);
+    --glass-input: rgba(255, 255, 255, 0.07);
+    --glass-border: rgba(255, 255, 255, 0.1);
+    --glass-border-strong: rgba(255, 255, 255, 0.16);
+    --glass-specular: rgba(255, 255, 255, 0.16);
+    --glass-divider: rgba(255, 255, 255, 0.08);
+    --glass-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.28),
+      0 14px 32px -10px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    --glass-shadow-pill:
+      0 1px 3px rgba(0, 0, 0, 0.25),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    --text-primary: #f4f6fa;
+    --text-secondary: #a1a8b5;
+    --text-muted: #707887;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    color: var(--text-primary);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea,
+  select,
+  code,
+  pre,
+  .selectable {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+}
+
+/* Liquid Glass 分层材质 */
+.glass-sidebar {
+  background: var(--glass-sidebar);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border-right: 1px solid var(--glass-divider);
+}
+
+.glass-canvas {
+  background: var(--glass-canvas);
+}
+
+.glass-card {
+  background: var(--glass-card);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.glass-card-interactive {
+  background: var(--glass-card);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 110ms ease-out;
+}
+
+.glass-card-interactive:hover {
+  background: var(--glass-card-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.glass-pill {
+  background: var(--glass-pill);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-pill);
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 100ms ease-out;
+}
+
+.glass-pill:hover {
+  background: var(--glass-pill-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.glass-well {
+  background: var(--glass-subtle);
+  border: 1px solid var(--glass-border);
+}
+
+.glass-input {
+  background: var(--glass-input);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.glass-input:focus {
+  outline: none;
+  border-color: var(--glass-border-strong);
+  background: var(--glass-card-hover);
+}
+
+/* Apple 触觉按压反馈：按下即刻响应 */
+.tactile {
+  transition:
+    transform 100ms ease-out,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.tactile:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.page-title {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  font-optical-sizing: auto;
+  color: var(--text-primary);
+}
+
+.meta-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.font-mono-num {
+  font-family:
+    "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* 辅助功能：降低动态效果时关闭缩放弹性 */
+@media (prefers-reduced-motion: reduce) {
+  .tactile,
+  .tactile:active,
+  .glass-card-interactive,
+  .glass-pill {
+    transition: opacity 150ms ease, background-color 150ms ease !important;
+    transform: none !important;
+  }
+}
+
+/* 辅助功能：降低透明度时回退为高不透明实体表面，确保对比度 */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-sidebar: #eef0f4;
+    --glass-canvas: #f5f6f9;
+    --glass-card: #ffffff;
+    --glass-card-hover: #ffffff;
+    --glass-pill: #ffffff;
+    --glass-pill-hover: #f3f4f6;
+    --glass-input: #ffffff;
+  }
+
+  :root.dark {
+    --glass-sidebar: #1b1c22;
+    --glass-canvas: #131419;
+    --glass-card: #22242c;
+    --glass-card-hover: #2a2c36;
+    --glass-pill: #2a2c36;
+    --glass-pill-hover: #343744;
+    --glass-input: #22242c;
+  }
+
+  .glass-sidebar,
+  .glass-card,
+  .glass-card-interactive,
+  .glass-pill {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+/* 极细原生风格滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 134, 148, 0.26);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 134, 148, 0.45);
+}

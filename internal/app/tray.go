@@ -1,0 +1,313 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"github.com/rayz2099/kite/resources"
+)
+
+const (
+	trayID            = "top.linran.kite.tray"
+	trayActionTimeout = 10 * time.Second
+)
+
+// TrayController 托管系统托盘 / macOS 菜单栏的原生交互与菜单状态刷新。
+type TrayController struct {
+	tray       *mygo.Tray
+	svc        *KiteService
+	logger     *slog.Logger
+	showWindow func()
+	quitUI     func()
+
+	mu     sync.Mutex
+	wg     sync.WaitGroup
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// NewTrayController 创建系统托盘并绑定核心服务回调，供用户在不打开主窗口时快速切换代理状态。
+func NewTrayController(
+	parentCtx context.Context,
+	svc *KiteService,
+	logger *slog.Logger,
+	showWindow func(),
+	quitUI func(),
+) (*TrayController, error) {
+	if svc == nil {
+		return nil, ErrInvalidConfig
+	}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+
+	ctx, cancel := context.WithCancel(parentCtx)
+	opts := mygo.TrayOptions{
+		ID:             trayID,
+		Icon:           resources.TrayIconPNG,
+		IconIsTemplate: true,
+		Title:          "",
+		ToolTip:        "Kite",
+	}
+	tray, err := mygo.NewTray(opts)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("create system tray: %w", err)
+	}
+
+	ctrl := &TrayController{
+		tray:       tray,
+		svc:        svc,
+		logger:     logger,
+		showWindow: showWindow,
+		quitUI:     quitUI,
+		ctx:        ctx,
+		cancel:     cancel,
+	}
+	ctrl.RefreshAsync()
+	return ctrl, nil
+}
+
+// RefreshAsync 在受控后台协程中拉取最新运行态并重建原生菜单，避免阻塞主线程或调用方。
+func (t *TrayController) RefreshAsync() {
+	t.mu.Lock()
+	if t.ctx.Err() != nil {
+		t.mu.Unlock()
+		return
+	}
+	t.wg.Add(1)
+	t.mu.Unlock()
+
+	go func() {
+		defer t.wg.Done()
+		opCtx, cancel := context.WithTimeout(t.ctx, trayActionTimeout)
+		defer cancel()
+		t.Refresh(opCtx)
+	}()
+}
+
+// Refresh 同步读取最新 AppState 并更新托盘标题与菜单项。
+func (t *TrayController) Refresh(ctx context.Context) {
+	state, err := t.svc.GetState(ctx)
+	if err != nil {
+		t.logger.ErrorContext(ctx, "refresh tray state", slog.Any("err", err))
+		return
+	}
+
+	tip := formatTrayTitle(state.Core)
+	menu := t.buildMenu(state)
+	// 保持菜单栏标题为空，仅展示原生透明模板图标；运行状态通过 ToolTip 与下拉菜单首行呈现。
+	t.tray.SetTitle("")
+	t.tray.SetToolTip(tip)
+	t.tray.SetMenu(menu)
+}
+
+// Close 取消所有未完成的托盘异步动作，等待协程退出并销毁原生托盘图标。
+func (t *TrayController) Close() {
+	t.cancel()
+	t.wg.Wait()
+	if t.tray != nil {
+		t.tray.Destroy()
+	}
+}
+
+func (t *TrayController) buildMenu(state AppState) *mygo.Menu {
+	items := make([]*mygo.MenuItem, 0, 12+len(state.Groups))
+
+	statusLabel := formatStatusHeader(state.Core)
+	items = append(items, &mygo.MenuItem{
+		ID:       "status",
+		Label:    statusLabel,
+		Disabled: true,
+	})
+
+	items = append(items, &mygo.MenuItem{
+		ID:    "open-dashboard",
+		Label: "Open Dashboard",
+		Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			if t.showWindow != nil {
+				t.showWindow()
+			}
+		},
+	})
+
+	items = append(items, mygo.Separator())
+
+	nextTUN := !state.Core.TUNEnabled
+	items = append(items, &mygo.MenuItem{
+		ID:       "toggle-tun",
+		Label:    "TUN Proxy",
+		Type:     mygo.MenuItemCheckbox,
+		Checked:  state.Core.TUNEnabled,
+		Disabled: !state.Core.HelperRunning,
+		Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			t.runAction("toggle tun", func(ctx context.Context) error {
+				_, err := t.svc.SetTUNEnabled(ctx, nextTUN)
+				return err
+			})
+		},
+	})
+
+	nextSysProxy := !state.SystemProxyEnabled
+	items = append(items, &mygo.MenuItem{
+		ID:      "toggle-system-proxy",
+		Label:   "System Proxy",
+		Type:    mygo.MenuItemCheckbox,
+		Checked: state.SystemProxyEnabled,
+		Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			t.runAction("toggle system proxy", func(ctx context.Context) error {
+				_, err := t.svc.SetSystemProxyEnabled(ctx, nextSysProxy)
+				return err
+			})
+		},
+	})
+
+	modeItems := t.buildModeItems(state.Core.Mode)
+	items = append(items, &mygo.MenuItem{
+		ID:      "outbound-mode",
+		Label:   "Outbound Mode",
+		Type:    mygo.MenuItemSubmenu,
+		Submenu: modeItems,
+	})
+
+	if len(state.Groups) > 0 {
+		items = append(items, mygo.Separator())
+		for _, grp := range state.Groups {
+			items = append(items, t.buildPolicyGroupItem(grp))
+		}
+	}
+
+	items = append(items, mygo.Separator())
+	items = append(items, &mygo.MenuItem{
+		ID:    "quit-ui",
+		Label: "Quit Kite UI",
+		ToolTip: "Close the interface while keeping Helper and Core running",
+		Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			if t.quitUI != nil {
+				t.quitUI()
+			}
+		},
+	})
+
+	return mygo.NewMenu(items)
+}
+
+func (t *TrayController) buildModeItems(currentMode string) []*mygo.MenuItem {
+	modes := []struct {
+		value string
+		label string
+	}{
+		{value: modeRule, label: "Rule"},
+		{value: modeGlobal, label: "Global"},
+		{value: modeDirect, label: "Direct"},
+	}
+
+	items := make([]*mygo.MenuItem, 0, len(modes))
+	for _, m := range modes {
+		modeVal := m.value
+		items = append(items, &mygo.MenuItem{
+			ID:      "mode-" + modeVal,
+			Label:   m.label,
+			Type:    mygo.MenuItemRadio,
+			Checked: strings.EqualFold(currentMode, modeVal),
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				t.runAction("set mode "+modeVal, func(ctx context.Context) error {
+					_, err := t.svc.SetMode(ctx, modeVal)
+					return err
+				})
+			},
+		})
+	}
+	return items
+}
+
+func (t *TrayController) buildPolicyGroupItem(grp PolicyGroup) *mygo.MenuItem {
+	subItems := make([]*mygo.MenuItem, 0, len(grp.All))
+	isSelector := strings.EqualFold(grp.Type, "selector")
+
+	for _, outTag := range grp.All {
+		groupTag := grp.Tag
+		nodeTag := outTag
+		// 将延迟内联在单行 Label 中并留空 Subtitle，避免 macOS 原生菜单项高度翻倍。
+		itemLabel := nodeTag
+		if delay, ok := grp.Latencies[nodeTag]; ok && delay > 0 {
+			itemLabel = fmt.Sprintf("%s · %d ms", nodeTag, delay)
+		}
+
+		subItems = append(subItems, &mygo.MenuItem{
+			ID:       fmt.Sprintf("policy-%s-%s", groupTag, nodeTag),
+			Label:    itemLabel,
+			Type:     mygo.MenuItemRadio,
+			Checked:  grp.Now == nodeTag,
+			Disabled: !isSelector,
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				t.runAction("select outbound", func(ctx context.Context) error {
+					return t.svc.SelectOutbound(ctx, groupTag, nodeTag)
+				})
+			},
+		})
+	}
+
+	label := grp.Tag
+	if grp.Now != "" {
+		label = fmt.Sprintf("%s · %s", grp.Tag, grp.Now)
+	}
+
+	return &mygo.MenuItem{
+		ID:      "group-" + grp.Tag,
+		Label:   label,
+		Type:    mygo.MenuItemSubmenu,
+		Submenu: subItems,
+	}
+}
+
+func (t *TrayController) runAction(name string, fn func(ctx context.Context) error) {
+	t.mu.Lock()
+	if t.ctx.Err() != nil {
+		t.mu.Unlock()
+		return
+	}
+	t.wg.Add(1)
+	t.mu.Unlock()
+
+	go func() {
+		defer t.wg.Done()
+		opCtx, cancel := context.WithTimeout(t.ctx, trayActionTimeout)
+		defer cancel()
+		if err := fn(opCtx); err != nil {
+			t.logger.ErrorContext(opCtx, "tray action failed", slog.String("action", name), slog.Any("err", err))
+		}
+	}()
+}
+
+func formatTrayTitle(core CoreStatus) string {
+	if !core.Running {
+		return "Kite"
+	}
+	if core.TUNEnabled {
+		return "Kite · TUN"
+	}
+	return "Kite · ON"
+}
+
+func formatStatusHeader(core CoreStatus) string {
+	if !core.HelperRunning {
+		return "Status: Helper Offline"
+	}
+	if !core.Running {
+		return "Status: Core Stopped"
+	}
+	mode := cmp.Or(strings.TrimSpace(core.Mode), modeRule)
+	modeLabel := strings.ToUpper(mode[:1]) + mode[1:]
+	if core.TUNEnabled {
+		return fmt.Sprintf("Status: Running · TUN · %s", modeLabel)
+	}
+	return fmt.Sprintf("Status: Running · %s", modeLabel)
+}

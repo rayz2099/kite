@@ -1,0 +1,196 @@
+import {
+  KiteService,
+  type ActivitySnapshot,
+  type AppState,
+  type ConnectionSummary,
+  type CoreStatus,
+  type PolicyGroup,
+  type Settings,
+  type SubscriptionItem,
+  type TrafficBucket,
+  type UpdateInfo,
+  type UpdateSettingsRequest,
+} from "../mygo";
+
+export type OutboundMode = "rule" | "global" | "direct";
+export type ThemePref = "system" | "light" | "dark";
+export type LogLevel = "info" | "debug";
+export type LogSource = "gui" | "helper";
+
+export type SubscriptionFormat =
+  | "auto"
+  | "clash"
+  | "ss-url"
+  | "ss-url-b64"
+  | "singbox";
+
+export type {
+  ActivitySnapshot,
+  AppState,
+  ConnectionSummary,
+  CoreStatus,
+  PolicyGroup,
+  Settings,
+  SubscriptionItem,
+  TrafficBucket,
+  UpdateInfo,
+  UpdateSettingsRequest,
+};
+
+/** 新增订阅表单入参，保持前端组件与 IPC 契约解耦。 */
+export interface AddSubscriptionInput {
+  name: string;
+  url: string;
+  format: SubscriptionFormat;
+  useProxy: boolean;
+}
+
+/** 读取当前 Core 的实时活动快照（速率、连接与流量分布）。 */
+export async function getActivity(): Promise<ActivitySnapshot> {
+  return KiteService.activity();
+}
+
+/** 读取当前完整运行态，供页面初始化与变更后同步。 */
+export async function getState(): Promise<AppState> {
+  return KiteService.getState();
+}
+
+/** 读取持久化客户端设置、登录项状态与日志路径。 */
+export async function getSettings(): Promise<Settings> {
+  return KiteService.getSettings();
+}
+
+/** 增量更新客户端设置并按需触发运行中 Core 热重载。 */
+export async function updateSettings(
+  req: UpdateSettingsRequest,
+): Promise<Settings> {
+  return KiteService.updateSettings(req);
+}
+
+/** 启动内置 Core。 */
+export async function startCore(): Promise<CoreStatus> {
+  return KiteService.startCore();
+}
+
+/** 停止内置 Core。 */
+export async function stopCore(): Promise<CoreStatus> {
+  return KiteService.stopCore();
+}
+
+/** 切换 TUN 虚拟网卡代理开关。 */
+export async function toggleTUN(enabled: boolean): Promise<CoreStatus> {
+  return KiteService.setTUNEnabled(enabled);
+}
+
+/** 独立切换本地系统代理（HTTP/SOCKS5）开关。 */
+export async function setSystemProxyEnabled(
+  enabled: boolean,
+): Promise<CoreStatus> {
+  return KiteService.setSystemProxyEnabled(enabled);
+}
+
+/** 切换全局出站模式（rule / global / direct）。 */
+export async function setMode(mode: OutboundMode): Promise<CoreStatus> {
+  return KiteService.setMode(mode);
+}
+
+/** 获取全部策略组及其当前选中节点与最近测速结果。 */
+export async function getPolicyGroups(): Promise<PolicyGroup[]> {
+  return KiteService.policyGroups();
+}
+
+/** 在指定策略组内切换当前出站节点。 */
+export async function selectOutbound(
+  group: string,
+  outbound: string,
+): Promise<void> {
+  return KiteService.selectOutbound(group, outbound);
+}
+
+/** 对单个策略组内所有节点执行 URL 测速。 */
+export async function testGroupLatency(
+  group: string,
+): Promise<Record<string, number>> {
+  return KiteService.urlTestGroup(group);
+}
+
+/** 对单个出站节点执行 URL 测速并返回毫秒延迟。 */
+export async function testOutboundLatency(outbound: string): Promise<number> {
+  return KiteService.urlTestOutbound(outbound);
+}
+
+/** 列出全部已配置的订阅源。 */
+export async function listSubscriptions(): Promise<SubscriptionItem[]> {
+  return KiteService.listSubscriptions();
+}
+
+/** 新增订阅源并按指定直连/代理模式生成初始草稿。 */
+export async function addSubscription(
+  input: AddSubscriptionInput,
+): Promise<SubscriptionItem> {
+  return KiteService.addSubscription(
+    input.name,
+    input.url,
+    input.format,
+    input.useProxy,
+  );
+}
+
+/** 删除指定订阅源。 */
+export async function deleteSubscription(id: string): Promise<void> {
+  return KiteService.deleteSubscription(id);
+}
+
+/** 按指定直连/代理模式拉取远程订阅并写入草稿，不中断运行中的 Core。 */
+export async function refreshSubscription(
+  id: string,
+  useProxy: boolean,
+): Promise<SubscriptionItem> {
+  return KiteService.refreshSubscription(id, useProxy);
+}
+
+/** 持久化切换指定订阅源的拉取模式（直连或走本地代理）。 */
+export async function setSubscriptionProxy(
+  id: string,
+  useProxy: boolean,
+): Promise<SubscriptionItem> {
+  return KiteService.setSubscriptionProxy(id, useProxy);
+}
+
+/** 校验草稿并原子切换为生效配置档。 */
+export async function applySubscription(id: string): Promise<CoreStatus> {
+  return KiteService.applySubscription(id);
+}
+
+/** 触发系统特权后台服务的安装或重装。 */
+export async function installHelper(): Promise<void> {
+  return KiteService.installHelper();
+}
+
+/** 触发系统特权后台服务的卸载。 */
+export async function uninstallHelper(): Promise<void> {
+  return KiteService.uninstallHelper();
+}
+
+/** 使用系统文件管理器打开日志目录。 */
+export async function openLogDir(): Promise<void> {
+  return KiteService.openLogDir();
+}
+
+/** 读取 GUI 或后台服务日志文件的最近若干行。 */
+export async function recentLogs(
+  source: LogSource,
+  limit = 120,
+): Promise<string[]> {
+  return KiteService.recentLogs(source, limit);
+}
+
+/** 检查 GitHub Release 是否有新版本，支持直连或走本地代理。 */
+export async function checkUpdate(useProxy: boolean): Promise<UpdateInfo> {
+  return KiteService.checkUpdate(useProxy);
+}
+
+/** 使用系统默认浏览器打开官方 GitHub Release 页面。 */
+export async function openReleaseURL(rawURL: string): Promise<void> {
+  return KiteService.openReleaseURL(rawURL);
+}

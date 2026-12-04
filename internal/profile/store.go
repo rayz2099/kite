@@ -1,0 +1,630 @@
+package profile
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	subscriptionsFileName = "subscriptions.json"
+	stateFileName         = "state.json"
+	draftsDirName         = "drafts"
+	appliedDirName        = "applied"
+
+	// DefaultMode 为客户端默认出站路由模式。
+	DefaultMode = "rule"
+	// DefaultTheme 为客户端默认主题策略。
+	DefaultTheme = "system"
+	// DefaultLanguage 为客户端默认界面语言策略。
+	DefaultLanguage = "system"
+	// DefaultMixedPort 为混合代理入站（HTTP/SOCKS5）的默认监听端口。
+	DefaultMixedPort = 1088
+	// DefaultLogLevel 为默认日志级别。
+	DefaultLogLevel = "info"
+)
+
+var (
+	// ErrNotFound 表示请求的订阅记录、草稿或生效配置不存在。
+	ErrNotFound = errors.New("profile item not found")
+	// ErrAlreadyExists 表示同 ID 的订阅记录已存在，避免覆盖已有配置。
+	ErrAlreadyExists = errors.New("subscription already exists")
+	// ErrInvalidID 表示 Profile/Subscription ID 包含非法路径字符或为空。
+	ErrInvalidID = errors.New("invalid profile id")
+	// ErrInvalidMode 表示 Outbound Mode 不在 Rule/Global/Direct 合法枚举范围内。
+	ErrInvalidMode = errors.New("invalid outbound mode")
+	// ErrInvalidTheme 表示主题设置不在 system/light/dark 合法枚举范围内。
+	ErrInvalidTheme = errors.New("invalid theme")
+	// ErrInvalidLanguage 表示语言设置不在 system/zh/en 合法枚举范围内。
+	ErrInvalidLanguage = errors.New("invalid language")
+	// ErrInvalidPort 表示本地混合代理监听端口不在 1..65535 合法范围内。
+	ErrInvalidPort = errors.New("invalid mixed port")
+	// ErrInvalidLogLevel 表示日志级别不在 info/debug 合法枚举范围内。
+	ErrInvalidLogLevel = errors.New("invalid log level")
+	// ErrInvalidStoreDir 表示持久化根目录未指定。
+	ErrInvalidStoreDir = errors.New("invalid store data directory")
+)
+
+// Subscription 记录单个订阅源的持久化元数据，供 GUI 展示与增量刷新。
+type Subscription struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	URL       string    `json:"url"`
+	Format    string    `json:"format"`
+	UseProxy  bool      `json:"useProxy"`
+	NodeCount int       `json:"nodeCount"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	LastError string    `json:"lastError,omitempty"`
+}
+
+// State 记录客户端持久化运行偏好，用于在重启后恢复激活配置、代理参数与外观设置。
+type State struct {
+	ActiveProfileID    string `json:"activeProfileId"`
+	Theme              string `json:"theme"`
+	Language           string `json:"language"`
+	TUNEnabled         bool   `json:"tunEnabled"`
+	SystemProxyEnabled bool   `json:"systemProxyEnabled"`
+	MixedPort          int    `json:"mixedPort"`
+	Mode               string `json:"mode"`
+	AutoStartProxy     bool   `json:"autoStartProxy"`
+	LogLevel           string `json:"logLevel"`
+}
+
+// Store 负责订阅列表、运行状态以及 Draft/Applied Profile 文件的原子化本地存储。
+type Store struct {
+	mu      sync.Mutex
+	dataDir string
+}
+
+// NewStore 初始化本地配置存储目录结构，确保 drafts 与 applied 子目录就绪。
+func NewStore(dataDir string) (*Store, error) {
+	trimmed := strings.TrimSpace(dataDir)
+	if trimmed == "" {
+		return nil, fmt.Errorf("init store: %w", ErrInvalidStoreDir)
+	}
+
+	dirs := []string{
+		trimmed,
+		filepath.Join(trimmed, draftsDirName),
+		filepath.Join(trimmed, appliedDirName),
+	}
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create store dir %s: %w", dir, err)
+		}
+	}
+
+	return &Store{dataDir: trimmed}, nil
+}
+
+// DataDir 返回本地持久化根目录，供配置合成器将缓存文件路径重定向至用户可写目录。
+func (s *Store) DataDir() string {
+	return s.dataDir
+}
+
+// ListSubscriptions 读取所有已保存的订阅源列表，首次启动尚未落盘时返回空切片。
+func (s *Store) ListSubscriptions() ([]Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.readSubscriptionsLocked()
+}
+
+// AddSubscription 持久化新增订阅源；当 ID 为空时生成随机十六进制标识，禁止重复 ID。
+func (s *Store) AddSubscription(sub Subscription) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	name := strings.TrimSpace(sub.Name)
+	if name == "" {
+		return Subscription{}, fmt.Errorf("add subscription: empty name: %w", ErrInvalidConfig)
+	}
+	sub.Name = name
+
+	if sub.ID == "" {
+		id, err := generateID()
+		if err != nil {
+			return Subscription{}, fmt.Errorf("generate subscription id: %w", err)
+		}
+		sub.ID = id
+	}
+	if err := validateID(sub.ID); err != nil {
+		return Subscription{}, err
+	}
+
+	subs, err := s.readSubscriptionsLocked()
+	if err != nil {
+		return Subscription{}, err
+	}
+
+	for _, existing := range subs {
+		if existing.ID == sub.ID {
+			return Subscription{}, fmt.Errorf("add subscription %s: %w", sub.ID, ErrAlreadyExists)
+		}
+	}
+
+	subs = append(subs, sub)
+	if err := s.writeSubscriptionsLocked(subs); err != nil {
+		return Subscription{}, err
+	}
+	return sub, nil
+}
+
+// DeleteSubscription 删除订阅源及其关联的 Draft/Applied 文件，并在其为激活态时清理状态引用。
+func (s *Store) DeleteSubscription(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return err
+	}
+
+	subs, err := s.readSubscriptionsLocked()
+	if err != nil {
+		return err
+	}
+
+	idx := slices.IndexFunc(subs, func(item Subscription) bool {
+		return item.ID == id
+	})
+	if idx < 0 {
+		return fmt.Errorf("delete subscription %s: %w", id, ErrNotFound)
+	}
+
+	subs = slices.Delete(subs, idx, idx+1)
+	if err := s.writeSubscriptionsLocked(subs); err != nil {
+		return err
+	}
+
+	draftPath := s.draftPath(id)
+	if err := removeIfExists(draftPath); err != nil {
+		return fmt.Errorf("remove draft %s: %w", id, err)
+	}
+	appliedPath := s.appliedPath(id)
+	if err := removeIfExists(appliedPath); err != nil {
+		return fmt.Errorf("remove applied %s: %w", id, err)
+	}
+
+	st, err := s.readStateLocked()
+	if err != nil {
+		return err
+	}
+	if st.ActiveProfileID == id {
+		st.ActiveProfileID = ""
+		if err := s.writeStateLocked(st); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// UpdateSubscriptionMeta 更新指定订阅源的节点数、刷新时间与最近错误信息。
+func (s *Store) UpdateSubscriptionMeta(id string, nodeCount int, updatedAt time.Time, lastErr string) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return Subscription{}, err
+	}
+
+	subs, err := s.readSubscriptionsLocked()
+	if err != nil {
+		return Subscription{}, err
+	}
+
+	idx := slices.IndexFunc(subs, func(item Subscription) bool {
+		return item.ID == id
+	})
+	if idx < 0 {
+		return Subscription{}, fmt.Errorf("update subscription %s: %w", id, ErrNotFound)
+	}
+
+	subs[idx].NodeCount = nodeCount
+	subs[idx].UpdatedAt = updatedAt
+	subs[idx].LastError = lastErr
+
+	if err := s.writeSubscriptionsLocked(subs); err != nil {
+		return Subscription{}, err
+	}
+	return subs[idx], nil
+}
+
+// SetSubscriptionProxy 持久化更新指定订阅源的代理拉取偏好（Direct 或 Proxy）。
+func (s *Store) SetSubscriptionProxy(id string, useProxy bool) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return Subscription{}, err
+	}
+
+	subs, err := s.readSubscriptionsLocked()
+	if err != nil {
+		return Subscription{}, err
+	}
+
+	idx := slices.IndexFunc(subs, func(item Subscription) bool {
+		return item.ID == id
+	})
+	if idx < 0 {
+		return Subscription{}, fmt.Errorf("set subscription proxy %s: %w", id, ErrNotFound)
+	}
+
+	subs[idx].UseProxy = useProxy
+	if err := s.writeSubscriptionsLocked(subs); err != nil {
+		return Subscription{}, err
+	}
+	return subs[idx], nil
+}
+
+// SaveDraft 将候选 Profile 原子写入 drafts 目录，避免在校验前污染当前生效态。
+func (s *Store) SaveDraft(id string, configJSON []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return err
+	}
+	if !json.Valid(configJSON) {
+		return fmt.Errorf("save draft %s: %w", id, ErrInvalidConfig)
+	}
+
+	path := s.draftPath(id)
+	if err := writeFileAtomic(path, configJSON, 0o600); err != nil {
+		return fmt.Errorf("write draft %s: %w", id, err)
+	}
+	return nil
+}
+
+// ReadDraft 读取指定 Profile 的 Draft 配置字节。
+func (s *Store) ReadDraft(id string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return nil, err
+	}
+
+	path := s.draftPath(id)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("read draft %s: %w", id, ErrNotFound)
+		}
+		return nil, fmt.Errorf("read draft %s: %w", id, err)
+	}
+	return data, nil
+}
+
+// HasDraft 判断指定 Profile 是否存在待校验或待应用的 Draft 草稿。
+func (s *Store) HasDraft(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return false
+	}
+	path := s.draftPath(id)
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// ApplyDraft 先执行外部校验回调，校验通过后通过临时文件与原子重命名切换为 Applied 状态并更新激活记录。
+func (s *Store) ApplyDraft(ctx context.Context, id string, validate func(context.Context, []byte) error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("apply draft %s: %w", id, err)
+	}
+	if err := validateID(id); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	draftPath := s.draftPath(id)
+	draftData, err := os.ReadFile(draftPath)
+	s.mu.Unlock()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("read draft %s: %w", id, ErrNotFound)
+		}
+		return fmt.Errorf("read draft %s: %w", id, err)
+	}
+
+	if validate != nil {
+		if err := validate(ctx, draftData); err != nil {
+			return fmt.Errorf("validate draft %s: %w", id, err)
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	appliedPath := s.appliedPath(id)
+	if err := writeFileAtomic(appliedPath, draftData, 0o600); err != nil {
+		return fmt.Errorf("write applied %s: %w", id, err)
+	}
+
+	st, err := s.readStateLocked()
+	if err != nil {
+		return err
+	}
+	st.ActiveProfileID = id
+	if err := s.writeStateLocked(st); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ReadApplied 读取指定 Profile 当前已生效的 Applied 配置字节。
+func (s *Store) ReadApplied(id string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return nil, err
+	}
+
+	path := s.appliedPath(id)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("read applied %s: %w", id, ErrNotFound)
+		}
+		return nil, fmt.Errorf("read applied %s: %w", id, err)
+	}
+	return data, nil
+}
+
+// State 读取当前持久化运行状态，首次启动尚未落盘时返回默认 Rule 模式。
+func (s *Store) State() (State, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.readStateLocked()
+}
+
+// SaveState 校验并原子持久化客户端运行状态。
+func (s *Store) SaveState(st State) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	normalized, err := NormalizeState(st)
+	if err != nil {
+		return err
+	}
+	return s.writeStateLocked(normalized)
+}
+
+func (s *Store) readSubscriptionsLocked() ([]Subscription, error) {
+	path := filepath.Join(s.dataDir, subscriptionsFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []Subscription{}, nil
+		}
+		return nil, fmt.Errorf("read subscriptions: %w", err)
+	}
+
+	var subs []Subscription
+	if err := json.Unmarshal(data, &subs); err != nil {
+		return nil, fmt.Errorf("decode subscriptions: %w", err)
+	}
+	if subs == nil {
+		subs = []Subscription{}
+	}
+	return subs, nil
+}
+
+func (s *Store) writeSubscriptionsLocked(subs []Subscription) error {
+	encoded, err := json.MarshalIndent(subs, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode subscriptions: %w", err)
+	}
+	encoded = append(encoded, '\n')
+	path := filepath.Join(s.dataDir, subscriptionsFileName)
+	if err := writeFileAtomic(path, encoded, 0o600); err != nil {
+		return fmt.Errorf("write subscriptions: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) readStateLocked() (State, error) {
+	path := filepath.Join(s.dataDir, stateFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return defaultState(), nil
+		}
+		return State{}, fmt.Errorf("read state: %w", err)
+	}
+
+	var st State
+	if err := json.Unmarshal(data, &st); err != nil {
+		return State{}, fmt.Errorf("decode state: %w", err)
+	}
+	return applyStateDefaults(st), nil
+}
+
+func (s *Store) writeStateLocked(st State) error {
+	encoded, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode state: %w", err)
+	}
+	encoded = append(encoded, '\n')
+	path := filepath.Join(s.dataDir, stateFileName)
+	if err := writeFileAtomic(path, encoded, 0o600); err != nil {
+		return fmt.Errorf("write state: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) draftPath(id string) string {
+	return filepath.Join(s.dataDir, draftsDirName, id+".json")
+}
+
+func (s *Store) appliedPath(id string) string {
+	return filepath.Join(s.dataDir, appliedDirName, id+".json")
+}
+
+// NormalizeState 校验并规范化客户端持久化偏好，供服务层在触发副作用前执行前置校验。
+func NormalizeState(st State) (State, error) {
+	if st.ActiveProfileID != "" {
+		if err := validateID(st.ActiveProfileID); err != nil {
+			return State{}, err
+		}
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(st.Mode))
+	if mode == "" {
+		mode = DefaultMode
+	}
+	switch mode {
+	case "rule", "global", "direct":
+		st.Mode = mode
+	default:
+		return State{}, fmt.Errorf("validate mode %q: %w", st.Mode, ErrInvalidMode)
+	}
+
+	theme := strings.ToLower(strings.TrimSpace(st.Theme))
+	if theme == "" {
+		theme = DefaultTheme
+	}
+	switch theme {
+	case "system", "light", "dark":
+		st.Theme = theme
+	default:
+		return State{}, fmt.Errorf("validate theme %q: %w", st.Theme, ErrInvalidTheme)
+	}
+
+	lang := strings.ToLower(strings.TrimSpace(st.Language))
+	if lang == "" {
+		lang = DefaultLanguage
+	}
+	switch lang {
+	case "system", "zh", "en":
+		st.Language = lang
+	default:
+		return State{}, fmt.Errorf("validate language %q: %w", st.Language, ErrInvalidLanguage)
+	}
+
+	if st.MixedPort == 0 {
+		st.MixedPort = DefaultMixedPort
+	}
+	if st.MixedPort < 1 || st.MixedPort > 65535 {
+		return State{}, fmt.Errorf("validate mixed port %d: %w", st.MixedPort, ErrInvalidPort)
+	}
+
+	logLevel := strings.ToLower(strings.TrimSpace(st.LogLevel))
+	if logLevel == "" {
+		logLevel = DefaultLogLevel
+	}
+	switch logLevel {
+	case "info", "debug":
+		st.LogLevel = logLevel
+	default:
+		return State{}, fmt.Errorf("validate log level %q: %w", st.LogLevel, ErrInvalidLogLevel)
+	}
+
+	return st, nil
+}
+
+func defaultState() State {
+	return State{
+		Theme:     DefaultTheme,
+		Language:  DefaultLanguage,
+		MixedPort: DefaultMixedPort,
+		Mode:      DefaultMode,
+		LogLevel:  DefaultLogLevel,
+	}
+}
+
+func applyStateDefaults(st State) State {
+	if strings.TrimSpace(st.Mode) == "" {
+		st.Mode = DefaultMode
+	}
+	if strings.TrimSpace(st.Theme) == "" {
+		st.Theme = DefaultTheme
+	}
+	if strings.TrimSpace(st.Language) == "" {
+		st.Language = DefaultLanguage
+	}
+	if st.MixedPort == 0 {
+		st.MixedPort = DefaultMixedPort
+	}
+	if strings.TrimSpace(st.LogLevel) == "" {
+		st.LogLevel = DefaultLogLevel
+	}
+	return st
+}
+
+func validateID(id string) error {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" || trimmed != id {
+		return fmt.Errorf("validate id %q: %w", id, ErrInvalidID)
+	}
+	if strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+		return fmt.Errorf("validate id %q: %w", id, ErrInvalidID)
+	}
+	return nil
+}
+
+func generateID() (string, error) {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func removeIfExists(path string) error {
+	err := os.Remove(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmpFile, err := os.CreateTemp(dir, ".kite-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+
+	cleanup = false
+	return nil
+}

@@ -1,0 +1,220 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"github.com/rayz2099/kite/frontend"
+	"github.com/rayz2099/kite/internal/app"
+	"github.com/rayz2099/kite/internal/ipc"
+	"github.com/rayz2099/kite/internal/logging"
+	"github.com/rayz2099/kite/internal/profile"
+	"github.com/rayz2099/kite/internal/subscription"
+)
+
+const (
+	appName      = "Kite"
+	appVersion   = "0.0.1"
+	windowWidth  = 1040
+	windowHeight = 720
+	minWidth     = 820
+	minHeight    = 560
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintf(os.Stderr, "kite: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	fs := flag.NewFlagSet("kite", flag.ContinueOnError)
+	socketAddr := fs.String("socket", ipc.DefaultEndpoint, "local IPC endpoint of kite-helper")
+	dataDir := fs.String("data-dir", "", "directory for profiles and subscriptions")
+	helperBin := fs.String("helper-bin", "", "explicit path to kite-helper binary")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("parse flags: %w", err)
+	}
+
+	resolvedDir, err := resolveDataDir(*dataDir)
+	if err != nil {
+		return err
+	}
+	store, err := profile.NewStore(resolvedDir)
+	if err != nil {
+		return fmt.Errorf("init profile store: %w", err)
+	}
+	initialState, err := store.State()
+	if err != nil {
+		return fmt.Errorf("read initial state: %w", err)
+	}
+
+	guiLogPath, err := logging.DefaultGUILogPath()
+	if err != nil {
+		return fmt.Errorf("resolve gui log path: %w", err)
+	}
+	helperLogPath, err := logging.DefaultHelperLogPath()
+	if err != nil {
+		return fmt.Errorf("resolve helper log path: %w", err)
+	}
+	logCfg := logging.Config{
+		FilePath: guiLogPath,
+		Level:    initialState.LogLevel,
+		Format:   logging.FormatText,
+	}
+	logMgr, err := logging.New(logCfg)
+	if err != nil {
+		return fmt.Errorf("init gui logger: %w", err)
+	}
+	defer func() {
+		_ = logMgr.Close()
+	}()
+	logger := logMgr.Slog()
+
+	ipcClient := ipc.NewClient(*socketAddr)
+	defer ipcClient.CloseIdleConnections()
+
+	fetcher := subscription.NewFetcher(nil)
+	svcCfg := app.Config{
+		IPCClient:     ipcClient,
+		Store:         store,
+		Fetcher:       fetcher,
+		Logger:        logger,
+		Version:       appVersion,
+		HelperBinary:  *helperBin,
+		LogDir:        filepath.Dir(guiLogPath),
+		GUILogPath:    guiLogPath,
+		HelperLogPath: helperLogPath,
+		SetLogLevel:   logMgr.SetLevel,
+	}
+	svc, err := app.NewKiteService(svcCfg)
+	if err != nil {
+		return fmt.Errorf("init kite service: %w", err)
+	}
+
+	distFS, err := frontend.Dist()
+	if err != nil {
+		return err
+	}
+	mygo.SetFrontend(distFS)
+	mygo.BindAs("KiteService", svc)
+
+	mygo.App.SetName(appName)
+	mygo.App.SetVersion(appVersion)
+	// 在启动主事件循环前应用持久化主题，避免首屏窗口出现明暗闪烁。
+	mygo.Theme.SetSource(app.ToThemeSource(initialState.Theme))
+
+	appCtx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
+
+	var quitting atomic.Bool
+	var bgWG sync.WaitGroup
+	var mainWin *mygo.Window
+	var trayCtrl *app.TrayController
+
+	showMainWindow := func() {
+		if mainWin == nil || mainWin.IsDestroyed() {
+			return
+		}
+		mainWin.Show()
+		mainWin.Focus()
+		mygo.App.Focus()
+	}
+
+	quitUI := func() {
+		quitting.Store(true)
+		mygo.App.Quit()
+	}
+
+	mygo.App.WhenReady(func() {
+		winOpts := mygo.WindowOptions{
+			Title:                appName,
+			URL:                  "/",
+			Width:                windowWidth,
+			Height:               windowHeight,
+			MinWidth:             minWidth,
+			MinHeight:            minHeight,
+			StateKey:             "main",
+			Vibrancy:             mygo.VibrancyGlass,
+			Transparent:          true,
+			TitleBarStyle:        mygo.TitleBarHiddenInset,
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 18},
+		}
+		mainWin = mygo.NewWindow(winOpts)
+		mainWin.OnClose(func(e *mygo.CloseEvent) {
+			if !quitting.Load() {
+				// 关闭主窗口时仅隐藏界面，保持特权 Helper 与 Core 后台运行不断网。
+				e.PreventDefault()
+				mainWin.Hide()
+			}
+		})
+
+		ctrl, trayErr := app.NewTrayController(appCtx, svc, logger, showMainWindow, quitUI)
+		if trayErr != nil {
+			logger.Error("init system tray", slog.Any("err", trayErr))
+			return
+		}
+		trayCtrl = ctrl
+		app.RegisterStateHook(svc, ctrl.RefreshAsync)
+
+		if initialState.AutoStartProxy && initialState.ActiveProfileID != "" {
+			bgWG.Add(1)
+			go func() {
+				defer bgWG.Done()
+				startCtx, cancel := context.WithTimeout(appCtx, 10*time.Second)
+				defer cancel()
+				state, stateErr := svc.GetState(startCtx)
+				if stateErr != nil || !state.Core.HelperRunning || state.Core.Running {
+					return
+				}
+				if _, startErr := svc.StartCore(startCtx); startErr != nil {
+					logger.ErrorContext(startCtx, "auto start proxy on launch", slog.Any("err", startErr))
+				}
+			}()
+		}
+	})
+
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if !hasVisibleWindows {
+			showMainWindow()
+		}
+	})
+
+	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
+		quitting.Store(true)
+	})
+
+	mygo.App.OnQuit(func() {
+		cancelApp()
+		bgWG.Wait()
+		if trayCtrl != nil {
+			trayCtrl.Close()
+		}
+	})
+
+	if err := mygo.App.Run(); err != nil {
+		return fmt.Errorf("run desktop app: %w", err)
+	}
+	return nil
+}
+
+func resolveDataDir(explicit string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user config dir: %w", err)
+	}
+	return filepath.Join(cfgDir, "kite"), nil
+}

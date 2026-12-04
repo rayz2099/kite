@@ -1,0 +1,124 @@
+package app
+
+// CoreStatus 描述 Core 与特权 Helper 的聚合运行态，供前端与原生托盘同步展示。
+type CoreStatus struct {
+	Running            bool   `json:"running"`
+	TUNEnabled         bool   `json:"tunEnabled"`
+	SystemProxyEnabled bool   `json:"systemProxyEnabled"`
+	Mode               string `json:"mode"`
+	HelperInstalled    bool   `json:"helperInstalled"`
+	HelperRunning      bool   `json:"helperRunning"`
+	ActiveProfileID    string `json:"activeProfileId,omitempty"`
+	ActiveProfileName  string `json:"activeProfileName,omitempty"`
+	LastError          string `json:"lastError,omitempty"`
+}
+
+// PolicyGroup 描述单个策略组的选路状态与节点延迟，与前端 PolicyGroup 契约对齐。
+type PolicyGroup struct {
+	Tag       string            `json:"tag"`
+	Type      string            `json:"type"`
+	Now       string            `json:"now"`
+	All       []string          `json:"all"`
+	Latencies map[string]uint16 `json:"latencies,omitempty"`
+}
+
+// SubscriptionItem 描述订阅源在界面中的完整视图，聚合持久化元数据与 Draft/Applied 状态。
+type SubscriptionItem struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Format    string `json:"format"`
+	UseProxy  bool   `json:"useProxy"`
+	NodeCount int    `json:"nodeCount"`
+	UpdatedAt string `json:"updatedAt"`
+	Applied   bool   `json:"applied"`
+	HasDraft  bool   `json:"hasDraft"`
+	LastError string `json:"lastError,omitempty"`
+}
+
+// AppState 聚合客户端首屏与全局刷新所需的全部状态快照。
+type AppState struct {
+	Version            string             `json:"version"`
+	SystemProxyEnabled bool               `json:"systemProxyEnabled"`
+	Core               CoreStatus         `json:"core"`
+	Groups             []PolicyGroup      `json:"groups"`
+	Subscriptions      []SubscriptionItem `json:"subscriptions"`
+}
+
+// Settings 描述客户端持久化偏好、开机自启与日志路径信息，供设置页展示与编辑。
+type Settings struct {
+	Theme              string `json:"theme"`
+	Language           string `json:"language"`
+	LaunchAtLogin      bool   `json:"launchAtLogin"`
+	AutoStartProxy     bool   `json:"autoStartProxy"`
+	TUNEnabled         bool   `json:"tunEnabled"`
+	SystemProxyEnabled bool   `json:"systemProxyEnabled"`
+	MixedPort          int    `json:"mixedPort"`
+	Mode               string `json:"mode"`
+	LogLevel           string `json:"logLevel"`
+	LogDir             string `json:"logDir"`
+	HelperLogPath      string `json:"helperLogPath"`
+	Version            string `json:"version"`
+}
+
+// UpdateSettingsRequest 描述设置页的增量更新请求，仅非空指针字段会覆盖对应持久化设置。
+type UpdateSettingsRequest struct {
+	Theme              *string `json:"theme,omitempty"`
+	Language           *string `json:"language,omitempty"`
+	LaunchAtLogin      *bool   `json:"launchAtLogin,omitempty"`
+	AutoStartProxy     *bool   `json:"autoStartProxy,omitempty"`
+	TUNEnabled         *bool   `json:"tunEnabled,omitempty"`
+	SystemProxyEnabled *bool   `json:"systemProxyEnabled,omitempty"`
+	MixedPort          *int    `json:"mixedPort,omitempty"`
+	Mode               *string `json:"mode,omitempty"`
+	LogLevel           *string `json:"logLevel,omitempty"`
+}
+
+// TrafficBucket 描述按进程、域名或策略聚合后的流量统计桶。
+type TrafficBucket struct {
+	Name        string `json:"name"`
+	Upload      int64  `json:"upload"`
+	Download    int64  `json:"download"`
+	Total       int64  `json:"total"`
+	Connections int    `json:"connections"`
+}
+
+// ConnectionSummary 描述单条活跃连接的摘要信息，供前端 Activity 视图展示。
+type ConnectionSummary struct {
+	ID       string   `json:"id"`
+	Host     string   `json:"host"`
+	Process  string   `json:"process"`
+	Rule     string   `json:"rule"`
+	Outbound string   `json:"outbound"`
+	Chain    []string `json:"chain"`
+	Network  string   `json:"network"`
+	Upload   int64    `json:"upload"`
+	Download int64    `json:"download"`
+	Start    string   `json:"start"`
+}
+
+// ActivitySnapshot 聚合当前运行态实时速率、累计流量、活跃连接与多维度聚合排行。
+type ActivitySnapshot struct {
+	Running           bool                `json:"running"`
+	UploadRate        int64               `json:"uploadRate"`
+	DownloadRate      int64               `json:"downloadRate"`
+	TotalUpload       int64               `json:"totalUpload"`
+	TotalDownload     int64               `json:"totalDownload"`
+	DirectBytes       int64               `json:"directBytes"`
+	ProxyBytes        int64               `json:"proxyBytes"`
+	ActiveConnections int                 `json:"activeConnections"`
+	Connections       []ConnectionSummary `json:"connections"`
+	ByClient          []TrafficBucket     `json:"byClient"`
+	ByDomain          []TrafficBucket     `json:"byDomain"`
+	ByPolicy          []TrafficBucket     `json:"byPolicy"`
+}
+
+// UpdateInfo 描述 GitHub Release 最新版本检查结果，供设置页展示升级提示。
+type UpdateInfo struct {
+	CurrentVersion string `json:"currentVersion"`
+	LatestVersion  string `json:"latestVersion"`
+	HasUpdate      bool   `json:"hasUpdate"`
+	ReleaseURL     string `json:"releaseUrl"`
+	PublishedAt    string `json:"publishedAt,omitempty"`
+	Notes          string `json:"notes,omitempty"`
+}

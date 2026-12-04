@@ -1,0 +1,230 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version label for manual build (e.g. v0.0.1)'
+        required: false
+        default: 'v0.0.1'
+
+permissions:
+  contents: write
+
+env:
+  SINGBOX_TAGS: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,badlinkname,tfogo_checklinkname0
+  SINGBOX_LDFLAGS: -checklinkname=0
+
+jobs:
+  frontend:
+    name: Build Frontend
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "version=${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "version=${{ inputs.version || 'v0.0.1' }}" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install and build frontend
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend build
+
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: frontend
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+            runner: macos-15
+            archive: tar.gz
+            use_mygo: true
+          - goos: darwin
+            goarch: amd64
+            runner: macos-15
+            archive: tar.gz
+            use_mygo: true
+          - goos: windows
+            goarch: amd64
+            runner: ubuntu-latest
+            archive: zip
+            use_mygo: false
+          - goos: windows
+            goarch: arm64
+            runner: ubuntu-latest
+            archive: zip
+            use_mygo: false
+          - goos: linux
+            goarch: amd64
+            runner: ubuntu-latest
+            archive: tar.gz
+            use_mygo: false
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-latest
+            archive: tar.gz
+            use_mygo: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build binaries
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          EXT=""
+          GUI_LDFLAGS="-s -w"
+          if [[ "${GOOS}" == "windows" ]]; then
+            EXT=".exe"
+            GUI_LDFLAGS="-s -w -H=windowsgui"
+          fi
+
+          mkdir -p build stage release-assets
+
+          GOEXPERIMENT=nojsonv2 go build \
+            -trimpath \
+            -ldflags="-s -w ${SINGBOX_LDFLAGS}" \
+            -tags "${SINGBOX_TAGS}" \
+            -o "stage/kite-helper${EXT}" \
+            ./cmd/kite-helper
+
+          go build \
+            -trimpath \
+            -ldflags="${GUI_LDFLAGS}" \
+            -o "stage/kite${EXT}" \
+            ./cmd/kite
+
+          # Place helper at mygo.json resources path for macOS bundle packaging.
+          cp "stage/kite-helper${EXT}" "build/kite-helper${EXT}"
+
+      - name: Package macOS app and DMG via mygo
+        if: ${{ matrix.use_mygo }}
+        shell: bash
+        env:
+          VERSION: ${{ needs.frontend.outputs.version }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          go tool mygo build \
+            -platform "darwin/${GOARCH}" \
+            -skip-build-command \
+            -sign - \
+            -o dist-mygo
+
+          shopt -s nullglob
+          dmgs=(dist-mygo/*.dmg)
+          if (( ${#dmgs[@]} > 0 )); then
+            cp "${dmgs[0]}" "release-assets/kite-${VERSION}-darwin-${GOARCH}.dmg"
+          fi
+
+      - name: Package release archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.frontend.outputs.version }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          BASE="kite-${VERSION}-${GOOS}-${GOARCH}"
+          if [[ "${ARCHIVE}" == "zip" ]]; then
+            (cd stage && zip -r "../release-assets/${BASE}.zip" .)
+          else
+            tar -C stage -czf "release-assets/${BASE}.tar.gz" .
+          fi
+          ls -lh release-assets/
+
+      - name: Upload target artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs:
+      - frontend
+      - build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: kite-release-${{ needs.frontend.outputs.version }}
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

@@ -1,0 +1,3 @@
+[submodule "third_party/sing-box"]
+	path = third_party/sing-box
+	url = https://github.com/rayz2099/sing-box.git

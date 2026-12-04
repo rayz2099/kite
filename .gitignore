@@ -1,0 +1,21 @@
+# Build artifacts
+.mygo/
+build/
+dist/
+*.exe
+*.dmg
+*.app
+*.test
+*.out
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS / Runtime
+.DS_Store
+*.db
+*.sock
+
+# Local agent instructions
+AGENTS.md

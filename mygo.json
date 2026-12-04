@@ -1,0 +1,17 @@
+{
+  "name": "Kite",
+  "slug": "kite",
+  "identifier": "top.linran.kite",
+  "version": "0.0.1",
+  "icon": "resources/icon.png",
+  "main": "./cmd/kite",
+  "out": "build",
+  "devUrl": "http://localhost:5173",
+  "devCommand": "pnpm --dir frontend dev",
+  "buildCommand": "pnpm --dir frontend build",
+  "frontendDist": "frontend/dist",
+  "bindings": "frontend/src/mygo.ts",
+  "resources": [
+    "build/kite-helper"
+  ]
+}
