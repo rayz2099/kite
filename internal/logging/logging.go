@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	// LevelError 表示仅记录错误日志的默认级别。
+	LevelError = "error"
 	// LevelInfo 表示常规运行日志级别。
 	LevelInfo = "info"
 	// LevelDebug 表示详细调试日志级别。
@@ -31,7 +33,7 @@ const (
 var (
 	// ErrInvalidConfig 表示日志初始化缺少必需的文件路径或格式配置。
 	ErrInvalidConfig = errors.New("logging: invalid config")
-	// ErrInvalidLevel 表示日志级别不在 info/debug 允许范围内。
+	// ErrInvalidLevel 表示日志级别不在 error/info/debug 允许范围内。
 	ErrInvalidLevel = errors.New("logging: invalid log level")
 	// ErrUnsupportedPlatform 表示当前操作系统不支持打开日志目录。
 	ErrUnsupportedPlatform = errors.New("logging: unsupported platform")
@@ -121,7 +123,7 @@ func (l *Logger) FilePath() string {
 	return l.filePath
 }
 
-// SetLevel 在运行期热更新日志级别，仅允许 info 与 debug。
+// SetLevel 在运行期热更新日志级别，支持 error、info 与 debug。
 func (l *Logger) SetLevel(level string) error {
 	parsed, err := parseLevel(level)
 	if err != nil {
@@ -266,11 +268,13 @@ func OpenDir(ctx context.Context, dir string) error {
 func parseLevel(raw string) (slog.Level, error) {
 	normalized := strings.ToLower(strings.TrimSpace(raw))
 	switch normalized {
-	case "", LevelInfo:
+	case "", LevelError:
+		return slog.LevelError, nil
+	case LevelInfo:
 		return slog.LevelInfo, nil
 	case LevelDebug:
 		return slog.LevelDebug, nil
 	default:
-		return slog.LevelInfo, fmt.Errorf("parse log level %q: %w", raw, ErrInvalidLevel)
+		return slog.LevelError, fmt.Errorf("parse log level %q: %w", raw, ErrInvalidLevel)
 	}
 }

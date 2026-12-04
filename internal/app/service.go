@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rayz2099/kite/internal/helper"
 	"github.com/rayz2099/kite/internal/ipc"
@@ -21,11 +22,14 @@ import (
 
 const (
 	// DefaultVersion 为 Kite 桌面端与内置服务的默认版本号。
-	DefaultVersion = "0.0.2-alpha.2"
+	DefaultVersion = "0.0.2-alpha.3"
 
 	modeRule   = "rule"
 	modeGlobal = "global"
 	modeDirect = "direct"
+
+	helperReadyTimeout = 3 * time.Second
+	helperPollInterval = 200 * time.Millisecond
 )
 
 var (
@@ -179,7 +183,16 @@ func (s *KiteService) GetState(ctx context.Context) (AppState, error) {
 		return AppState{}, err
 	}
 
-	coreStatus := s.buildCoreStatus(ctx, st, subs)
+	health, healthErr := s.ipc.Health(ctx)
+	helperRunning := healthErr == nil
+	helperVersion := ""
+	helperNeedsUpdate := false
+	if helperRunning {
+		helperVersion = strings.TrimSpace(health.Version)
+		helperNeedsUpdate = isHelperVersionMismatch(helperVersion, s.version)
+	}
+
+	coreStatus := s.buildCoreStatusWithHealth(ctx, st, subs, helperRunning)
 	groups := make([]PolicyGroup, 0)
 	if coreStatus.Running {
 		fetchedGroups, groupErr := s.fetchPolicyGroups(ctx)
@@ -190,6 +203,8 @@ func (s *KiteService) GetState(ctx context.Context) (AppState, error) {
 
 	return AppState{
 		Version:            s.version,
+		HelperVersion:      helperVersion,
+		HelperNeedsUpdate:  helperNeedsUpdate,
 		SystemProxyEnabled: st.SystemProxyEnabled,
 		Core:               coreStatus,
 		Groups:             groups,
@@ -379,18 +394,59 @@ func (s *KiteService) URLTestOutbound(ctx context.Context, outbound string) (uin
 	return delay, nil
 }
 
-// InstallHelper 定位打包资源或同目录的 kite-helper 可执行文件并触发系统级特权安装。
+// InstallHelper 定位打包资源或同目录的 kite-helper 可执行文件并触发系统级特权安装；若安装前 Core 正在运行，等待新 Helper 就绪后自动恢复连接。
 func (s *KiteService) InstallHelper(ctx context.Context) error {
 	binPath, err := s.resolveHelperBinary()
 	if err != nil {
 		return err
 	}
+
+	prevStatus, statusErr := s.ipc.Status(ctx)
+	wasRunning := statusErr == nil && prevStatus.Running
+
 	if err := s.installFn(ctx, binPath); err != nil {
 		return fmt.Errorf("install helper: %w", err)
 	}
 
+	if err := s.waitForHelperReady(ctx, helperReadyTimeout, helperPollInterval); err == nil && wasRunning {
+		if st, stErr := s.store.State(); stErr == nil && st.ActiveProfileID != "" {
+			if _, startErr := s.StartCore(ctx); startErr != nil {
+				s.logger.WarnContext(ctx, "restore core after helper install", slog.Any("err", startErr))
+			}
+		}
+	}
+
 	s.notifyStateChanged()
 	return nil
+}
+
+func (s *KiteService) waitForHelperReady(ctx context.Context, timeout, interval time.Duration) error {
+	if s.ipc.Ping(ctx) == nil {
+		return nil
+	}
+
+	deadlineCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-deadlineCtx.Done():
+			return deadlineCtx.Err()
+		case <-ticker.C:
+			if s.ipc.Ping(deadlineCtx) == nil {
+				return nil
+			}
+		}
+	}
+}
+
+func isHelperVersionMismatch(helperVersion, appVersion string) bool {
+	normalizedHelper := strings.TrimPrefix(strings.TrimSpace(helperVersion), "v")
+	normalizedApp := strings.TrimPrefix(strings.TrimSpace(appVersion), "v")
+	return normalizedHelper != normalizedApp
 }
 
 func (s *KiteService) validateWithHelper(ctx context.Context, configJSON []byte) error {
@@ -532,8 +588,17 @@ func (s *KiteService) currentCoreStatus(ctx context.Context) (CoreStatus, error)
 }
 
 func (s *KiteService) buildCoreStatus(ctx context.Context, st profile.State, subs []SubscriptionItem) CoreStatus {
-	installed := s.isInstalled()
 	helperRunning := s.ipc.Ping(ctx) == nil
+	return s.buildCoreStatusWithHealth(ctx, st, subs, helperRunning)
+}
+
+func (s *KiteService) buildCoreStatusWithHealth(
+	ctx context.Context,
+	st profile.State,
+	subs []SubscriptionItem,
+	helperRunning bool,
+) CoreStatus {
+	installed := s.isInstalled()
 
 	out := CoreStatus{
 		Running:            false,

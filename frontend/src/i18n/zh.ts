@@ -20,6 +20,8 @@ export const zh: Messages = {
   "topbar.systemProxy": "系统代理",
   "topbar.tunMode": "TUN 模式",
   "topbar.installHelperHint": "安装后台服务",
+  "banner.helperUpdateTitle": "后台服务版本过旧",
+  "banner.updateHelper": "更新后台服务",
 
   "common.cancel": "取消",
   "common.confirm": "确认",
@@ -114,6 +116,7 @@ export const zh: Messages = {
   "sources.copyPath": "复制路径",
   "sources.copied": "已复制",
   "sources.refresh": "刷新",
+  "sources.edit": "编辑",
   "sources.apply": "应用",
   "sources.deleteTitle": "删除",
   "sources.direct": "直连",
@@ -140,6 +143,7 @@ export const zh: Messages = {
   "settings.groupSystem": "系统",
   "settings.launchAtLogin": "开机自启",
   "settings.autoStartProxy": "自动启动代理",
+  "settings.showTraySpeed": "菜单栏网速",
 
   "settings.groupDiagnostics": "服务与诊断",
   "settings.helper": "后台服务",
@@ -147,6 +151,7 @@ export const zh: Messages = {
   "settings.reinstall": "重装",
   "settings.uninstall": "卸载",
   "settings.logLevel": "日志级别",
+  "settings.logError": "错误",
   "settings.logInfo": "信息",
   "settings.logDebug": "调试",
   "settings.logs": "日志",

@@ -17,6 +17,8 @@ import (
 const (
 	trayID            = "top.linran.kite.tray"
 	trayActionTimeout = 10 * time.Second
+	traySpeedInterval = time.Second
+	traySpeedTimeout  = 2 * time.Second
 )
 
 // TrayController 托管系统托盘 / macOS 菜单栏的原生交互与菜单状态刷新。
@@ -72,6 +74,7 @@ func NewTrayController(
 		cancel:     cancel,
 	}
 	ctrl.RefreshAsync()
+	ctrl.startSpeedLoop()
 	return ctrl, nil
 }
 
@@ -103,10 +106,51 @@ func (t *TrayController) Refresh(ctx context.Context) {
 
 	tip := formatTrayTitle(state.Core)
 	menu := t.buildMenu(state)
-	// 保持菜单栏标题为空，仅展示原生透明模板图标；运行状态通过 ToolTip 与下拉菜单首行呈现。
-	t.tray.SetTitle("")
 	t.tray.SetToolTip(tip)
 	t.tray.SetMenu(menu)
+	t.updateSpeedTitle(ctx)
+}
+
+func (t *TrayController) startSpeedLoop() {
+	t.mu.Lock()
+	if t.ctx.Err() != nil {
+		t.mu.Unlock()
+		return
+	}
+	t.wg.Add(1)
+	t.mu.Unlock()
+
+	go func() {
+		defer t.wg.Done()
+		ticker := time.NewTicker(traySpeedInterval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-t.ctx.Done():
+				return
+			case <-ticker.C:
+				opCtx, cancel := context.WithTimeout(t.ctx, traySpeedTimeout)
+				t.updateSpeedTitle(opCtx)
+				cancel()
+			}
+		}
+	}()
+}
+
+func (t *TrayController) updateSpeedTitle(ctx context.Context) {
+	settings, err := t.svc.GetSettings(ctx)
+	if err != nil || !settings.ShowTraySpeed {
+		t.tray.SetTitle("")
+		return
+	}
+
+	snap, err := t.svc.Activity(ctx)
+	if err != nil || !snap.Running {
+		t.tray.SetTitle("")
+		return
+	}
+	t.tray.SetTitle(formatTraySpeed(snap.DownloadRate, snap.UploadRate))
 }
 
 // Close 取消所有未完成的托盘异步动作，等待协程退出并销毁原生托盘图标。
@@ -285,6 +329,36 @@ func (t *TrayController) runAction(name string, fn func(ctx context.Context) err
 			t.logger.ErrorContext(opCtx, "tray action failed", slog.String("action", name), slog.Any("err", err))
 		}
 	}()
+}
+
+// formatTraySpeed 将实时下行与上行字节速率格式化为紧凑的菜单栏文本（如 ↓1.2M ↑300K）。
+func formatTraySpeed(downloadRate, uploadRate int64) string {
+	return fmt.Sprintf("↓%s ↑%s", formatCompactRate(downloadRate), formatCompactRate(uploadRate))
+}
+
+func formatCompactRate(bytesPerSec int64) string {
+	if bytesPerSec <= 0 {
+		return "0B"
+	}
+	const (
+		kb = 1024.0
+		mb = 1024.0 * 1024.0
+		gb = 1024.0 * 1024.0 * 1024.0
+	)
+	v := float64(bytesPerSec)
+	switch {
+	case v >= gb:
+		return fmt.Sprintf("%.1fG", v/gb)
+	case v >= mb:
+		if v >= 10*mb {
+			return fmt.Sprintf("%.0fM", v/mb)
+		}
+		return fmt.Sprintf("%.1fM", v/mb)
+	case v >= kb:
+		return fmt.Sprintf("%.0fK", v/kb)
+	default:
+		return fmt.Sprintf("%dB", bytesPerSec)
+	}
 }
 
 func formatTrayTitle(core CoreStatus) string {

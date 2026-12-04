@@ -14,7 +14,7 @@ import {
 
 export type OutboundMode = "rule" | "global" | "direct";
 export type ThemePref = "system" | "light" | "dark";
-export type LogLevel = "info" | "debug";
+export type LogLevel = "error" | "info" | "debug";
 export type LogSource = "gui" | "helper";
 
 export type SubscriptionFormat =
@@ -37,7 +37,7 @@ export type {
   UpdateSettingsRequest,
 };
 
-/** 新增订阅表单入参，保持前端组件与 IPC 契约解耦。 */
+/** 新增或编辑订阅表单入参，保持前端组件与 IPC 契约解耦。 */
 export interface AddSubscriptionInput {
   name: string;
   url: string;
@@ -45,6 +45,8 @@ export interface AddSubscriptionInput {
   useProxy: boolean;
   excludePattern: string;
 }
+
+export type UpdateSubscriptionInput = AddSubscriptionInput;
 
 /** 读取当前 Core 的实时活动快照（速率、连接与流量分布）。 */
 export async function getActivity(): Promise<ActivitySnapshot> {
@@ -130,6 +132,21 @@ export async function addSubscription(
   input: AddSubscriptionInput,
 ): Promise<SubscriptionItem> {
   return KiteService.addSubscription(
+    input.name,
+    input.url,
+    input.format,
+    input.useProxy,
+    input.excludePattern,
+  );
+}
+
+/** 更新已有订阅源的名称、来源地址、格式、代理偏好与节点排除正则。 */
+export async function updateSubscription(
+  id: string,
+  input: UpdateSubscriptionInput,
+): Promise<SubscriptionItem> {
+  return KiteService.updateSubscription(
+    id,
     input.name,
     input.url,
     input.format,

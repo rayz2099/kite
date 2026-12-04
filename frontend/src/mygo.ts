@@ -23,6 +23,8 @@ export interface ActivitySnapshot {
 /** AppState 聚合客户端首屏与全局刷新所需的全部状态快照。 */
 export interface AppState {
   version: string;
+  helperVersion: string;
+  helperNeedsUpdate: boolean;
   systemProxyEnabled: boolean;
   core: CoreStatus;
   groups: PolicyGroup[];
@@ -71,6 +73,7 @@ export interface Settings {
   language: string;
   launchAtLogin: boolean;
   autoStartProxy: boolean;
+  showTraySpeed: boolean;
   tunEnabled: boolean;
   systemProxyEnabled: boolean;
   mixedPort: number;
@@ -126,6 +129,7 @@ export interface UpdateSettingsRequest {
   language?: string;
   launchAtLogin?: boolean;
   autoStartProxy?: boolean;
+  showTraySpeed?: boolean;
   tunEnabled?: boolean;
   systemProxyEnabled?: boolean;
   mixedPort?: number;
@@ -145,7 +149,7 @@ export const KiteService = {
   addSubscription(name: string, rawSource: string, format: string, useProxy: boolean, excludePattern: string): Promise<SubscriptionItem> {
     return call("KiteService.AddSubscription", name, rawSource, format, useProxy, excludePattern);
   },
-  /** ApplySubscription 先经 Helper 校验 Draft 配置，再原子切换为 Applied 并重载或拉起 Core。 */
+  /** ApplySubscription 先经 Helper 校验 Draft 配置，再原子切换为 Applied 并重载或拉起 Core；无待生效 Draft 时允许切换回已有 Applied 配置。 */
   applySubscription(id: string): Promise<CoreStatus> {
     return call("KiteService.ApplySubscription", id);
   },
@@ -165,7 +169,7 @@ export const KiteService = {
   getState(): Promise<AppState> {
     return call("KiteService.GetState");
   },
-  /** InstallHelper 定位打包资源或同目录的 kite-helper 可执行文件并触发系统级特权安装。 */
+  /** InstallHelper 定位打包资源或同目录的 kite-helper 可执行文件并触发系统级特权安装；若安装前 Core 正在运行，等待新 Helper 就绪后自动恢复连接。 */
   installHelper(): Promise<void> {
     return call("KiteService.InstallHelper");
   },
@@ -240,6 +244,10 @@ export const KiteService = {
   /** UpdateSettings 校验并持久化客户端设置，按需应用主题、开机自启与日志级别，并在代理参数变更且 Core 运行中时热重载 Core。 */
   updateSettings(req: UpdateSettingsRequest): Promise<Settings> {
     return call("KiteService.UpdateSettings", req);
+  },
+  /** UpdateSubscription 编辑已有订阅源的名称、来源地址、格式、代理偏好与节点排除正则；本地文件源会立即校验并刷新 Draft。 */
+  updateSubscription(id: string, name: string, rawSource: string, format: string, useProxy: boolean, excludePattern: string): Promise<SubscriptionItem> {
+    return call("KiteService.UpdateSubscription", id, name, rawSource, format, useProxy, excludePattern);
   },
   /** UpdateSubscriptionFilter 校验并持久化指定订阅源的自定义节点排除正则。 */
   updateSubscriptionFilter(id: string, excludePattern: string): Promise<SubscriptionItem> {

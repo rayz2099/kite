@@ -45,6 +45,8 @@ type SubscriptionItem struct {
 // AppState 聚合客户端首屏与全局刷新所需的全部状态快照。
 type AppState struct {
 	Version            string             `json:"version"`
+	HelperVersion      string             `json:"helperVersion"`
+	HelperNeedsUpdate  bool               `json:"helperNeedsUpdate"`
 	SystemProxyEnabled bool               `json:"systemProxyEnabled"`
 	Core               CoreStatus         `json:"core"`
 	Groups             []PolicyGroup      `json:"groups"`
@@ -57,6 +59,7 @@ type Settings struct {
 	Language           string `json:"language"`
 	LaunchAtLogin      bool   `json:"launchAtLogin"`
 	AutoStartProxy     bool   `json:"autoStartProxy"`
+	ShowTraySpeed      bool   `json:"showTraySpeed"`
 	TUNEnabled         bool   `json:"tunEnabled"`
 	SystemProxyEnabled bool   `json:"systemProxyEnabled"`
 	MixedPort          int    `json:"mixedPort"`
@@ -73,6 +76,7 @@ type UpdateSettingsRequest struct {
 	Language           *string `json:"language,omitempty"`
 	LaunchAtLogin      *bool   `json:"launchAtLogin,omitempty"`
 	AutoStartProxy     *bool   `json:"autoStartProxy,omitempty"`
+	ShowTraySpeed      *bool   `json:"showTraySpeed,omitempty"`
 	TUNEnabled         *bool   `json:"tunEnabled,omitempty"`
 	SystemProxyEnabled *bool   `json:"systemProxyEnabled,omitempty"`
 	MixedPort          *int    `json:"mixedPort,omitempty"`

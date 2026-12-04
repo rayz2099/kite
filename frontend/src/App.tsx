@@ -25,6 +25,7 @@ import {
   toggleTUN,
   uninstallHelper,
   updateSettings,
+  updateSubscription,
   type AddSubscriptionInput,
   type AppState,
   type CoreStatus,
@@ -33,6 +34,7 @@ import {
   type Settings,
   type UpdateInfo,
   type UpdateSettingsRequest,
+  type UpdateSubscriptionInput,
 } from "./api/kite";
 import { AppShell, type NavTab } from "./components/AppShell";
 import { normalizeLocalePref, useI18n } from "./i18n";
@@ -56,14 +58,15 @@ const INITIAL_SETTINGS: Settings = {
   language: "system",
   launchAtLogin: false,
   autoStartProxy: false,
+  showTraySpeed: true,
   tunEnabled: false,
   systemProxyEnabled: false,
   mixedPort: 1088,
   mode: "rule",
-  logLevel: "info",
+  logLevel: "error",
   logDir: "",
   helperLogPath: "",
-  version: "v0.0.2-alpha.2",
+  version: "v0.0.2-alpha.3",
 };
 
 function toErrorMessage(err: unknown): string {
@@ -86,7 +89,9 @@ export function App() {
   const { setLocalePref, t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>("activity");
   const [state, setState] = useState<AppState>({
-    version: "v0.0.2-alpha.2",
+    version: "v0.0.2-alpha.3",
+    helperVersion: "",
+    helperNeedsUpdate: false,
     systemProxyEnabled: false,
     core: INITIAL_CORE,
     groups: [],
@@ -123,13 +128,38 @@ export function App() {
     };
   }, [settings.theme]);
 
+  /** 变更操作完成后统一回拉运行态与订阅列表，确保顶部状态胶囊、激活配置档与按钮态完全同步。 */
+  const refreshState = useCallback(async () => {
+    const [nextState, subscriptions] = await Promise.all([
+      getState(),
+      listSubscriptions(),
+    ]);
+    setState({ ...nextState, subscriptions });
+    setSettings((prev) => ({
+      ...prev,
+      tunEnabled: nextState.core.tunEnabled,
+      systemProxyEnabled: nextState.core.systemProxyEnabled,
+      mode: nextState.core.mode,
+    }));
+    setLatencies((prev) => {
+      const merged = { ...prev };
+      for (const g of nextState.groups) {
+        if (g.latencies) {
+          Object.assign(merged, g.latencies);
+        }
+      }
+      return merged;
+    });
+  }, []);
+
   const syncAll = useCallback(async () => {
     try {
-      const [nextState, nextSettings] = await Promise.all([
+      const [nextState, nextSettings, subscriptions] = await Promise.all([
         getState(),
         getSettings(),
+        listSubscriptions(),
       ]);
-      setState(nextState);
+      setState({ ...nextState, subscriptions });
       setSettings(nextSettings);
       setLocalePref(normalizeLocalePref(nextSettings.language));
       setLatencies((prev) => {
@@ -173,20 +203,12 @@ export function App() {
     setBusyAction(key);
     setErrorMsg(null);
     try {
-      const core = await fn();
-      setState((prev) => ({
-        ...prev,
-        systemProxyEnabled: core.systemProxyEnabled,
-        core,
-      }));
-      setSettings((prev) => ({
-        ...prev,
-        tunEnabled: core.tunEnabled,
-        systemProxyEnabled: core.systemProxyEnabled,
-        mode: core.mode,
-      }));
-      const groups = await getPolicyGroups().catch(() => state.groups);
-      setState((prev) => ({ ...prev, groups }));
+      await fn();
+      await refreshState();
+      const groups = await getPolicyGroups().catch(() => null);
+      if (groups) {
+        setState((prev) => ({ ...prev, groups }));
+      }
     } catch (err) {
       setErrorMsg(toErrorMessage(err));
     } finally {
@@ -330,8 +352,24 @@ export function App() {
     setErrorMsg(null);
     try {
       await addSubscription(input);
-      const subscriptions = await listSubscriptions();
-      setState((prev) => ({ ...prev, subscriptions }));
+      await refreshState();
+    } catch (err) {
+      setErrorMsg(toErrorMessage(err));
+      throw err;
+    } finally {
+      setAddingSub(false);
+    }
+  }
+
+  async function handleUpdateSubscription(
+    id: string,
+    input: UpdateSubscriptionInput,
+  ) {
+    setAddingSub(true);
+    setErrorMsg(null);
+    try {
+      await updateSubscription(id, input);
+      await refreshState();
     } catch (err) {
       setErrorMsg(toErrorMessage(err));
       throw err;
@@ -344,13 +382,8 @@ export function App() {
     setBusySubAction((prev) => ({ ...prev, [id]: "refresh" }));
     setErrorMsg(null);
     try {
-      const updated = await refreshSubscription(id, useProxy);
-      setState((prev) => ({
-        ...prev,
-        subscriptions: prev.subscriptions.map((s) =>
-          s.id === id ? updated : s,
-        ),
-      }));
+      await refreshSubscription(id, useProxy);
+      await refreshState();
     } catch (err) {
       setErrorMsg(toErrorMessage(err));
     } finally {
@@ -362,13 +395,8 @@ export function App() {
     setBusySubAction((prev) => ({ ...prev, [id]: "proxy" }));
     setErrorMsg(null);
     try {
-      const updated = await setSubscriptionProxy(id, useProxy);
-      setState((prev) => ({
-        ...prev,
-        subscriptions: prev.subscriptions.map((s) =>
-          s.id === id ? updated : s,
-        ),
-      }));
+      await setSubscriptionProxy(id, useProxy);
+      await refreshState();
     } catch (err) {
       setErrorMsg(toErrorMessage(err));
     } finally {
@@ -402,9 +430,8 @@ export function App() {
     setBusySubAction((prev) => ({ ...prev, [id]: "apply" }));
     setErrorMsg(null);
     try {
-      const core = await applySubscription(id);
-      setState((prev) => ({ ...prev, core }));
-      await syncAll();
+      await applySubscription(id);
+      await refreshState();
     } catch (err) {
       setErrorMsg(toErrorMessage(err));
     } finally {
@@ -417,10 +444,7 @@ export function App() {
     setErrorMsg(null);
     try {
       await deleteSubscription(id);
-      setState((prev) => ({
-        ...prev,
-        subscriptions: prev.subscriptions.filter((s) => s.id !== id),
-      }));
+      await refreshState();
     } catch (err) {
       setErrorMsg(toErrorMessage(err));
     } finally {
@@ -428,7 +452,7 @@ export function App() {
     }
   }
 
-  const version = state.version || settings.version || "v0.0.2-alpha.2";
+  const version = state.version || settings.version || "v0.0.2-alpha.3";
 
   return (
     <AppShell
@@ -436,6 +460,8 @@ export function App() {
       onSelectTab={setActiveTab}
       core={state.core}
       version={version}
+      helperVersion={state.helperVersion}
+      helperNeedsUpdate={state.helperNeedsUpdate}
       busyAction={busyAction}
       onToggleSystemProxy={(enabled) =>
         void runCoreAction("systemProxy", () => setSystemProxyEnabled(enabled))
@@ -529,6 +555,7 @@ export function App() {
           busySubAction={busySubAction}
           adding={addingSub}
           onAdd={handleAddSubscription}
+          onUpdate={handleUpdateSubscription}
           onRefresh={(id, useProxy) =>
             void handleRefreshSubscription(id, useProxy)
           }

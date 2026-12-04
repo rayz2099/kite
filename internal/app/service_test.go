@@ -58,6 +58,7 @@ proxies:
 
 type fakeHelperHandler struct {
 	mu            sync.Mutex
+	version       string
 	running       bool
 	mode          string
 	tunEnabled    bool
@@ -95,7 +96,13 @@ func newFakeHelperHandler() *fakeHelperHandler {
 }
 
 func (f *fakeHelperHandler) Health(_ context.Context) (ipc.HealthResponse, error) {
-	return ipc.HealthResponse{Version: "test", PID: 1234, Elevated: true}, nil
+	f.mu.Lock()
+	ver := f.version
+	f.mu.Unlock()
+	if ver == "" {
+		ver = "test"
+	}
+	return ipc.HealthResponse{Version: ver, PID: 1234, Elevated: true}, nil
 }
 
 func (f *fakeHelperHandler) Status(_ context.Context) (ipc.StatusResponse, error) {
@@ -859,7 +866,7 @@ func TestKiteServiceSettingsLogsAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings: %v", err)
 	}
-	if settings.Version != DefaultVersion || settings.MixedPort != 1088 || settings.Theme != "system" || settings.Language != "system" || settings.LogLevel != "info" {
+	if settings.Version != DefaultVersion || settings.MixedPort != 1088 || settings.Theme != "system" || settings.Language != "system" || settings.LogLevel != "error" {
 		t.Fatalf("unexpected initial settings: %+v", settings)
 	}
 

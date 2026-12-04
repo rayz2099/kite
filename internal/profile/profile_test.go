@@ -311,6 +311,9 @@ func TestStoreLifecycleAndApplyDraft(t *testing.T) {
 	if err := store.ApplyDraft(context.Background(), added.ID, acceptAll); err != nil {
 		t.Fatalf("ApplyDraft(v1) unexpected error: %v", err)
 	}
+	if store.HasDraft(added.ID) {
+		t.Fatalf("expected HasDraft = false after ApplyDraft")
+	}
 
 	applied, err := store.ReadApplied(added.ID)
 	if err != nil || string(applied) != string(v1Config) {
@@ -365,6 +368,7 @@ func TestStoreStateAndValidation(t *testing.T) {
 	}{
 		{name: "rule mode", state: State{Mode: "rule", TUNEnabled: true, Theme: "dark", Language: "zh", MixedPort: 7890, LogLevel: "debug"}},
 		{name: "global mode", state: State{Mode: "Global", TUNEnabled: false, Theme: "LIGHT", Language: "EN", MixedPort: 1088, LogLevel: "INFO"}},
+		{name: "error log level", state: State{Mode: "rule", LogLevel: "ERROR"}},
 		{name: "direct mode", state: State{Mode: "DIRECT"}},
 		{name: "invalid mode rejected", state: State{Mode: "auto"}, wantErr: ErrInvalidMode},
 		{name: "invalid theme rejected", state: State{Mode: "rule", Theme: "sepia"}, wantErr: ErrInvalidTheme},

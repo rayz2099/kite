@@ -224,6 +224,17 @@
   color: var(--text-muted);
 }
 
+/* 中文界面移除英文大写字距扩张与负字距，保持 macOS 原生中文排版紧凑度 */
+:lang(zh) .meta-label {
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:lang(zh) .page-title {
+  letter-spacing: 0;
+}
+
 .font-mono-num {
   font-family:
     "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

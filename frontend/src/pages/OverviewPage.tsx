@@ -288,13 +288,9 @@ export function OverviewPage({
             </div>
             <div className="flex items-center gap-1.5">
               {activeSub?.applied && (
-                <span className="rounded-full bg-emerald-500/14 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  {t("badge.applied")}
-                </span>
-              )}
-              {activeSub?.hasDraft && (
-                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                  {t("badge.draft")}
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/14 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  <span>{t("badge.applied")}</span>
                 </span>
               )}
             </div>

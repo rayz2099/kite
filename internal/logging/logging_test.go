@@ -18,7 +18,6 @@ func TestLoggerTeeAndSetLevel(t *testing.T) {
 
 	cfg := Config{
 		FilePath: logPath,
-		Level:    LevelInfo,
 		Format:   FormatJSON,
 		Stderr:   &stderrBuf,
 	}
@@ -30,6 +29,12 @@ func TestLoggerTeeAndSetLevel(t *testing.T) {
 		_ = logger.Close()
 	})
 
+	logger.Slog().Info("hidden info message")
+	logger.Slog().Error("visible error message")
+
+	if err := logger.SetLevel(LevelInfo); err != nil {
+		t.Fatalf("SetLevel(info) unexpected error: %v", err)
+	}
 	logger.Slog().Debug("hidden debug message")
 	logger.Slog().Info("visible info message")
 
@@ -55,6 +60,12 @@ func TestLoggerTeeAndSetLevel(t *testing.T) {
 		"stderr": stderrBuf.String(),
 		"file":   string(fileBytes),
 	} {
+		if strings.Contains(content, "hidden info message") {
+			t.Fatalf("%s unexpectedly contained error-filtered info message: %s", name, content)
+		}
+		if !strings.Contains(content, "visible error message") {
+			t.Fatalf("%s missing default error message: %s", name, content)
+		}
 		if strings.Contains(content, "hidden debug message") {
 			t.Fatalf("%s unexpectedly contained info-filtered debug message: %s", name, content)
 		}

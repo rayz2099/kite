@@ -3,7 +3,6 @@ import {
   ArrowUpRight,
   Calendar,
   Check,
-  CheckCircle2,
   Clock,
   Copy,
   FileText,
@@ -13,6 +12,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   Rss,
@@ -24,6 +24,7 @@ import {
   type AddSubscriptionInput,
   type SubscriptionFormat,
   type SubscriptionItem,
+  type UpdateSubscriptionInput,
 } from "../api/kite";
 import {
   formatSubscriptionFormat,
@@ -40,6 +41,7 @@ interface SourcesPageProps {
   >;
   adding: boolean;
   onAdd: (input: AddSubscriptionInput) => Promise<void>;
+  onUpdate: (id: string, input: UpdateSubscriptionInput) => Promise<void>;
   onRefresh: (id: string, useProxy: boolean) => void;
   onToggleProxy: (id: string, useProxy: boolean) => void;
   onApply: (id: string) => void;
@@ -116,12 +118,28 @@ function formatExpireDate(unixSec: number, locale: Locale): string {
   });
 }
 
-/** 订阅页：图标优先的新增抽屉与毛玻璃订阅行卡片。 */
+/** 将后端返回的订阅格式值归一化到表单分段选项，避免编辑态高亮缺失。 */
+function normalizeFormat(raw: string | undefined): SubscriptionFormat {
+  switch ((raw ?? "").toLowerCase()) {
+    case "clash":
+      return "clash";
+    case "ss-url":
+    case "ss-url-b64":
+      return "ss-url";
+    case "singbox":
+      return "singbox";
+    default:
+      return "auto";
+  }
+}
+
+/** 订阅页：图标优先的新增/编辑抽屉与毛玻璃订阅行卡片。 */
 export function SourcesPage({
   subscriptions,
   busySubAction,
   adding,
   onAdd,
+  onUpdate,
   onRefresh,
   onToggleProxy,
   onApply,
@@ -129,6 +147,7 @@ export function SourcesPage({
 }: SourcesPageProps) {
   const { locale, t } = useI18n();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [sourceMode, setSourceMode] = useState<"url" | "file">("url");
   const [name, setName] = useState("");
   const [remoteUrl, setRemoteUrl] = useState("");
@@ -142,6 +161,39 @@ export function SourcesPage({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const activeSource = sourceMode === "file" ? localPath : remoteUrl;
+
+  /** 重置抽屉表单字段与编辑态，防止新建与编辑状态互相污染。 */
+  function resetForm() {
+    setEditingId(null);
+    setSourceMode("url");
+    setName("");
+    setRemoteUrl("");
+    setLocalPath("");
+    setExcludePattern("");
+    setFormat("auto");
+    setUseProxy(false);
+    setPickError(null);
+  }
+
+  /** 以指定订阅源的当前配置回填抽屉并进入编辑模式。 */
+  function openEditDrawer(sub: SubscriptionItem) {
+    const isFile = sub.sourceKind === "file";
+    setEditingId(sub.id);
+    setSourceMode(isFile ? "file" : "url");
+    setName(sub.name);
+    setRemoteUrl(isFile ? "" : sub.url);
+    setLocalPath(isFile ? sub.url : "");
+    setExcludePattern(sub.excludePattern ?? "");
+    setFormat(normalizeFormat(sub.format));
+    setUseProxy(isFile ? false : Boolean(sub.useProxy));
+    setPickError(null);
+    setDrawerOpen(true);
+  }
+
+  function closeDrawer() {
+    setDrawerOpen(false);
+    resetForm();
+  }
 
   async function handlePickFile() {
     setPickingFile(true);
@@ -172,21 +224,19 @@ export function SourcesPage({
     if (!trimmedName || !trimmedSource) {
       return;
     }
-    await onAdd({
+    const payload: AddSubscriptionInput = {
       name: trimmedName,
       url: trimmedSource,
       format,
       useProxy: sourceMode === "url" ? useProxy : false,
       excludePattern: excludePattern.trim(),
-    });
-    setName("");
-    setRemoteUrl("");
-    setLocalPath("");
-    setExcludePattern("");
-    setFormat("auto");
-    setUseProxy(false);
-    setPickError(null);
-    setDrawerOpen(false);
+    };
+    if (editingId) {
+      await onUpdate(editingId, payload);
+    } else {
+      await onAdd(payload);
+    }
+    closeDrawer();
   }
 
   async function handleCopyURL(id: string, rawURL: string) {
@@ -208,7 +258,14 @@ export function SourcesPage({
 
         <button
           type="button"
-          onClick={() => setDrawerOpen((prev) => !prev)}
+          onClick={() => {
+            if (drawerOpen) {
+              closeDrawer();
+            } else {
+              resetForm();
+              setDrawerOpen(true);
+            }
+          }}
           className="tactile inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
         >
           {drawerOpen ? (
@@ -379,7 +436,7 @@ export function SourcesPage({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setDrawerOpen(false)}
+                onClick={closeDrawer}
                 className="tactile glass-pill rounded-full px-3 py-1.5 text-[12px] font-medium text-[var(--text-secondary)]"
               >
                 {t("common.cancel")}
@@ -391,13 +448,17 @@ export function SourcesPage({
               >
                 {adding ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : editingId ? (
+                  <Check className="h-3.5 w-3.5" />
                 ) : (
                   <Plus className="h-3.5 w-3.5" />
                 )}
                 <span>
-                  {sourceMode === "file"
-                    ? t("sources.saveAndImport")
-                    : t("sources.saveAndFetch")}
+                  {editingId
+                    ? t("common.save")
+                    : sourceMode === "file"
+                      ? t("sources.saveAndImport")
+                      : t("sources.saveAndFetch")}
                 </span>
               </button>
             </div>
@@ -433,11 +494,19 @@ export function SourcesPage({
               ? t("sources.copyPath")
               : t("sources.copyUrl");
 
+            const isEditing = drawerOpen && editingId === sub.id;
+            const applyDisabled =
+              Boolean(action) || (sub.applied && !sub.hasDraft);
+
             return (
               <article
                 key={sub.id}
                 className={`glass-card rounded-2xl p-4 ${
-                  sub.applied ? "border-emerald-500/45" : ""
+                  sub.applied
+                    ? "border-emerald-500/45"
+                    : isEditing
+                      ? "border-sky-500/45"
+                      : ""
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -447,14 +516,9 @@ export function SourcesPage({
                         {sub.name}
                       </h3>
                       {sub.applied && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/14 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3" />
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/14 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                           <span>{t("badge.applied")}</span>
-                        </span>
-                      )}
-                      {sub.hasDraft && (
-                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                          {t("badge.draft")}
                         </span>
                       )}
                       <span className="glass-well font-mono-num rounded-full px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
@@ -590,6 +654,21 @@ export function SourcesPage({
                     <button
                       type="button"
                       disabled={Boolean(action)}
+                      onClick={() => openEditDrawer(sub)}
+                      title={t("sources.edit")}
+                      aria-label={t("sources.edit")}
+                      className={`tactile glass-pill flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-45 ${
+                        isEditing
+                          ? "text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(action)}
                       onClick={() =>
                         onRefresh(sub.id, isLocalFile ? false : sub.useProxy)
                       }
@@ -606,10 +685,14 @@ export function SourcesPage({
 
                     <button
                       type="button"
-                      disabled={Boolean(action) || (sub.applied && !sub.hasDraft)}
+                      disabled={applyDisabled}
                       onClick={() => onApply(sub.id)}
                       title={t("sources.apply")}
-                      className="tactile inline-flex h-8 items-center gap-1 rounded-full bg-zinc-900 px-3 text-[11px] font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+                      className={`tactile inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11px] font-semibold ${
+                        applyDisabled
+                          ? "cursor-not-allowed bg-zinc-500/12 text-[var(--text-muted)]"
+                          : "bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+                      }`}
                     >
                       {action === "apply" ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

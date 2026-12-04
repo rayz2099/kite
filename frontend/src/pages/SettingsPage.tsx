@@ -8,6 +8,7 @@ import {
   Download,
   FileCode2,
   FolderOpen,
+  Gauge,
   Globe,
   Hash,
   Languages,
@@ -66,6 +67,7 @@ const THEME_OPTIONS: Array<{
 ];
 
 const LOG_LEVELS: Array<{ value: LogLevel; labelKey: MessageKey }> = [
+  { value: "error", labelKey: "settings.logError" },
   { value: "info", labelKey: "settings.logInfo" },
   { value: "debug", labelKey: "settings.logDebug" },
 ];
@@ -324,6 +326,21 @@ export function SettingsPage({
               }
             />
           </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Gauge className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.showTraySpeed")}</span>
+            </div>
+            <GlassSwitch
+              checked={settings.showTraySpeed}
+              disabled={isSettingsBusy}
+              label={t("settings.showTraySpeed")}
+              onChange={(next) =>
+                void onUpdateSettings({ showTraySpeed: next })
+              }
+            />
+          </div>
         </div>
       </section>
 
@@ -426,7 +443,7 @@ export function SettingsPage({
             </div>
             <div className="glass-well inline-flex rounded-xl p-0.5">
               {LOG_LEVELS.map((lvl) => {
-                const active = (settings.logLevel || "info") === lvl.value;
+                const active = (settings.logLevel || "error") === lvl.value;
                 return (
                   <button
                     key={lvl.value}
@@ -541,7 +558,7 @@ export function SettingsPage({
                 Kite
               </span>
               <span className="font-mono-num">
-                {settings.version || "v0.0.2-alpha.2"}
+                {settings.version || "v0.0.2-alpha.3"}
               </span>
             </div>
 

@@ -16,7 +16,7 @@ import (
 	"github.com/rayz2099/kite/internal/logging"
 )
 
-const defaultHelperVersion = "0.0.2-alpha.2"
+const defaultHelperVersion = "0.0.2-alpha.3"
 
 // coreAdapter 将 core.Manager 适配为 helper.CoreController，使 helper 与 sing-box 构建标签完全隔离。
 type coreAdapter struct {

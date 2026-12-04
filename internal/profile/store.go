@@ -30,7 +30,7 @@ const (
 	// DefaultMixedPort 为混合代理入站（HTTP/SOCKS5）的默认监听端口。
 	DefaultMixedPort = 1088
 	// DefaultLogLevel 为默认日志级别。
-	DefaultLogLevel = "info"
+	DefaultLogLevel = "error"
 	// SourceKindURL 表示订阅源来自远程 HTTP(S) 地址。
 	SourceKindURL = "url"
 	// SourceKindFile 表示订阅源来自本机文件系统路径。
@@ -52,7 +52,7 @@ var (
 	ErrInvalidLanguage = errors.New("invalid language")
 	// ErrInvalidPort 表示本地混合代理监听端口不在 1..65535 合法范围内。
 	ErrInvalidPort = errors.New("invalid mixed port")
-	// ErrInvalidLogLevel 表示日志级别不在 info/debug 合法枚举范围内。
+	// ErrInvalidLogLevel 表示日志级别不在 error/info/debug 合法枚举范围内。
 	ErrInvalidLogLevel = errors.New("invalid log level")
 	// ErrInvalidStoreDir 表示持久化根目录未指定。
 	ErrInvalidStoreDir = errors.New("invalid store data directory")
@@ -84,6 +84,16 @@ type SubscriptionUserInfo struct {
 	ExpireUnix    int64
 }
 
+// SubscriptionConfigPatch 描述用户编辑订阅源时可修改的元数据字段。
+type SubscriptionConfigPatch struct {
+	Name           string
+	URL            string
+	SourceKind     string
+	Format         string
+	UseProxy       bool
+	ExcludePattern string
+}
+
 // State 记录客户端持久化运行偏好，用于在重启后恢复激活配置、代理参数与外观设置。
 type State struct {
 	ActiveProfileID    string `json:"activeProfileId"`
@@ -95,6 +105,15 @@ type State struct {
 	Mode               string `json:"mode"`
 	AutoStartProxy     bool   `json:"autoStartProxy"`
 	LogLevel           string `json:"logLevel"`
+	ShowTraySpeed      *bool  `json:"showTraySpeed,omitempty"`
+}
+
+// ShowTraySpeedEnabled 返回菜单栏网速显示开关，未配置时默认开启。
+func (st State) ShowTraySpeedEnabled() bool {
+	if st.ShowTraySpeed == nil {
+		return true
+	}
+	return *st.ShowTraySpeed
 }
 
 // Store 负责订阅列表、运行状态以及 Draft/Applied Profile 文件的原子化本地存储。
@@ -230,6 +249,53 @@ func (s *Store) DeleteSubscription(id string) error {
 	}
 
 	return nil
+}
+
+// UpdateSubscriptionConfig 原子更新指定订阅源的名称、来源地址、来源类型、格式、代理偏好与节点排除正则。
+func (s *Store) UpdateSubscriptionConfig(id string, patch SubscriptionConfigPatch) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return Subscription{}, err
+	}
+
+	name := strings.TrimSpace(patch.Name)
+	if name == "" {
+		return Subscription{}, fmt.Errorf("update subscription %s: empty name: %w", id, ErrInvalidConfig)
+	}
+	trimmedURL := strings.TrimSpace(patch.URL)
+	if trimmedURL == "" {
+		return Subscription{}, fmt.Errorf("update subscription %s: empty url: %w", id, ErrInvalidConfig)
+	}
+	kind, err := normalizeSourceKind(patch.SourceKind, trimmedURL)
+	if err != nil {
+		return Subscription{}, err
+	}
+
+	subs, err := s.readSubscriptionsLocked()
+	if err != nil {
+		return Subscription{}, err
+	}
+
+	idx := slices.IndexFunc(subs, func(item Subscription) bool {
+		return item.ID == id
+	})
+	if idx < 0 {
+		return Subscription{}, fmt.Errorf("update subscription %s: %w", id, ErrNotFound)
+	}
+
+	subs[idx].Name = name
+	subs[idx].URL = trimmedURL
+	subs[idx].SourceKind = kind
+	subs[idx].Format = strings.TrimSpace(patch.Format)
+	subs[idx].UseProxy = patch.UseProxy
+	subs[idx].ExcludePattern = strings.TrimSpace(patch.ExcludePattern)
+
+	if err := s.writeSubscriptionsLocked(subs); err != nil {
+		return Subscription{}, err
+	}
+	return subs[idx], nil
 }
 
 // UpdateSubscriptionMeta 更新指定订阅源的节点数、刷新时间与最近错误信息。
@@ -388,7 +454,7 @@ func (s *Store) HasDraft(id string) bool {
 	return err == nil
 }
 
-// ApplyDraft 先执行外部校验回调，校验通过后通过临时文件与原子重命名切换为 Applied 状态并更新激活记录。
+// ApplyDraft 先执行外部校验回调，校验通过后通过临时文件与原子重命名切换为 Applied 状态、更新激活记录并清理已生效的 Draft。
 func (s *Store) ApplyDraft(ctx context.Context, id string, validate func(context.Context, []byte) error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("apply draft %s: %w", id, err)
@@ -429,6 +495,10 @@ func (s *Store) ApplyDraft(ctx context.Context, id string, validate func(context
 	st.ActiveProfileID = id
 	if err := s.writeStateLocked(st); err != nil {
 		return err
+	}
+	// Draft 已原子晋升为 Applied，清理草稿文件使 HasDraft 准确反映无待生效变更。
+	if err := removeIfExists(s.draftPath(id)); err != nil {
+		return fmt.Errorf("remove applied draft %s: %w", id, err)
 	}
 	return nil
 }
@@ -603,22 +673,29 @@ func NormalizeState(st State) (State, error) {
 		logLevel = DefaultLogLevel
 	}
 	switch logLevel {
-	case "info", "debug":
+	case "error", "info", "debug":
 		st.LogLevel = logLevel
 	default:
 		return State{}, fmt.Errorf("validate log level %q: %w", st.LogLevel, ErrInvalidLogLevel)
+	}
+
+	if st.ShowTraySpeed == nil {
+		showSpeed := true
+		st.ShowTraySpeed = &showSpeed
 	}
 
 	return st, nil
 }
 
 func defaultState() State {
+	showSpeed := true
 	return State{
-		Theme:     DefaultTheme,
-		Language:  DefaultLanguage,
-		MixedPort: DefaultMixedPort,
-		Mode:      DefaultMode,
-		LogLevel:  DefaultLogLevel,
+		Theme:         DefaultTheme,
+		Language:      DefaultLanguage,
+		MixedPort:     DefaultMixedPort,
+		Mode:          DefaultMode,
+		LogLevel:      DefaultLogLevel,
+		ShowTraySpeed: &showSpeed,
 	}
 }
 
@@ -637,6 +714,10 @@ func applyStateDefaults(st State) State {
 	}
 	if strings.TrimSpace(st.LogLevel) == "" {
 		st.LogLevel = DefaultLogLevel
+	}
+	if st.ShowTraySpeed == nil {
+		showSpeed := true
+		st.ShowTraySpeed = &showSpeed
 	}
 	return st
 }

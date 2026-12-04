@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import {
   Activity,
+  AlertTriangle,
   GitFork,
   LayoutGrid,
   Loader2,
+  RefreshCw,
   Rss,
   SlidersHorizontal,
 } from "lucide-react";
@@ -23,6 +25,8 @@ interface AppShellProps {
   onSelectTab: (tab: NavTab) => void;
   core: CoreStatus;
   version: string;
+  helperVersion: string;
+  helperNeedsUpdate: boolean;
   busyAction: string | null;
   onToggleSystemProxy: (enabled: boolean) => void;
   onToggleTUN: (enabled: boolean) => void;
@@ -47,6 +51,8 @@ export function AppShell({
   onSelectTab,
   core,
   version,
+  helperVersion,
+  helperNeedsUpdate,
   busyAction,
   onToggleSystemProxy,
   onToggleTUN,
@@ -90,7 +96,7 @@ export function AppShell({
       {/* 左侧 Surge macOS 风格毛玻璃侧边栏 */}
       <aside className="glass-sidebar flex w-[200px] shrink-0 flex-col">
         {/* 顶部预留 macOS 红绿灯安全区并支持窗口拖拽 */}
-        <div className="drag-region h-11 shrink-0" />
+        <div className="drag-region h-12 shrink-0" />
 
         {/* 分组导航 */}
         <nav className="no-drag flex-1 px-2.5 pt-1">
@@ -149,7 +155,7 @@ export function AppShell({
 
       {/* 右侧通透主画布与顶部浮动控制胶囊 */}
       <div className="glass-canvas flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="drag-region flex h-11 shrink-0 items-center justify-between px-6">
+        <header className="drag-region flex h-12 shrink-0 items-center justify-between px-6 pt-1">
           {/* 左侧状态胶囊：服务离线时可直接点击触发安装 */}
           {!helperReady ? (
             <button
@@ -228,7 +234,37 @@ export function AppShell({
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2">
-          <div className="mx-auto max-w-4xl">{children}</div>
+          <div className="mx-auto max-w-4xl">
+            {helperNeedsUpdate && (
+              <div className="glass-card mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-amber-500/35 px-4 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5 text-amber-700 dark:text-amber-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span className="text-[12px] font-semibold">
+                    {t("banner.helperUpdateTitle")}
+                  </span>
+                  {helperVersion && (
+                    <span className="font-mono-num truncate rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium">
+                      {helperVersion} → {version}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={isHelperBusy}
+                  onClick={onInstallHelper}
+                  className="tactile inline-flex shrink-0 items-center gap-1.5 rounded-full bg-amber-500 px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-amber-600 disabled:opacity-45 dark:text-zinc-950 dark:hover:bg-amber-400"
+                >
+                  {isHelperBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t("banner.updateHelper")}</span>
+                </button>
+              </div>
+            )}
+            {children}
+          </div>
         </main>
       </div>
     </div>

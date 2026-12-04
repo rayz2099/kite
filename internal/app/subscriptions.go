@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -122,6 +123,112 @@ func (s *KiteService) AddSubscription(
 
 	s.notifyStateChanged()
 	return s.toSubscriptionItem(saved, st.ActiveProfileID), nil
+}
+
+// UpdateSubscription 编辑已有订阅源的名称、来源地址、格式、代理偏好与节点排除正则；本地文件源会立即校验并刷新 Draft。
+func (s *KiteService) UpdateSubscription(
+	ctx context.Context,
+	id, name, rawSource, format string,
+	useProxy bool,
+	excludePattern string,
+) (SubscriptionItem, error) {
+	if err := ctx.Err(); err != nil {
+		return SubscriptionItem{}, fmt.Errorf("update subscription: %w", err)
+	}
+
+	trimmedID := strings.TrimSpace(id)
+	if trimmedID == "" {
+		return SubscriptionItem{}, fmt.Errorf("update subscription: %w", profile.ErrInvalidID)
+	}
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		return SubscriptionItem{}, fmt.Errorf("update subscription: empty name: %w", profile.ErrInvalidConfig)
+	}
+	trimmedSource := strings.TrimSpace(rawSource)
+	if trimmedSource == "" {
+		return SubscriptionItem{}, fmt.Errorf("update subscription: empty source: %w", subscription.ErrInvalidURL)
+	}
+	parsedFormat, err := parseSubscriptionFormat(format)
+	if err != nil {
+		return SubscriptionItem{}, err
+	}
+	trimmedExclude := strings.TrimSpace(excludePattern)
+	if err := subscription.ValidateExcludePattern(trimmedExclude); err != nil {
+		return SubscriptionItem{}, fmt.Errorf("validate exclude pattern: %w", err)
+	}
+
+	_, st, err := s.findSubscription(trimmedID)
+	if err != nil {
+		return SubscriptionItem{}, err
+	}
+
+	if subscription.IsLocalSource(trimmedSource) {
+		absPath, normErr := subscription.NormalizeLocalPath(trimmedSource)
+		if normErr != nil {
+			return SubscriptionItem{}, fmt.Errorf("normalize local subscription path: %w", normErr)
+		}
+		rawPayload, readErr := subscription.ReadLocalFile(absPath)
+		if readErr != nil {
+			return SubscriptionItem{}, fmt.Errorf("read local subscription: %w", readErr)
+		}
+
+		parseOpts := subscription.ParseOptions{ExcludePattern: trimmedExclude}
+		parsed, parseErr := subscription.ParseWithOptions(trimmedName, parsedFormat, rawPayload, parseOpts)
+		if parseErr != nil {
+			return SubscriptionItem{}, fmt.Errorf("parse subscription: %w", parseErr)
+		}
+
+		// 本地文件编辑后立即生成 canonical Draft，保持与 AddSubscription 一致且不中断运行中的 Core。
+		configJSON, synthErr := s.synthesizeParsed(parsed, true)
+		if synthErr != nil {
+			return SubscriptionItem{}, synthErr
+		}
+
+		patch := profile.SubscriptionConfigPatch{
+			Name:           trimmedName,
+			URL:            absPath,
+			SourceKind:     profile.SourceKindFile,
+			Format:         string(parsed.Format),
+			UseProxy:       false,
+			ExcludePattern: trimmedExclude,
+		}
+		if _, err := s.store.UpdateSubscriptionConfig(trimmedID, patch); err != nil {
+			return SubscriptionItem{}, fmt.Errorf("update subscription config: %w", err)
+		}
+		if err := s.store.SaveDraft(trimmedID, configJSON); err != nil {
+			return SubscriptionItem{}, fmt.Errorf("save updated draft: %w", err)
+		}
+
+		now := time.Now().UTC()
+		nodeCount := countParsedNodes(parsed)
+		updated, err := s.store.UpdateSubscriptionMeta(trimmedID, nodeCount, now, "")
+		if err != nil {
+			return SubscriptionItem{}, fmt.Errorf("update subscription metadata: %w", err)
+		}
+
+		s.notifyStateChanged()
+		return s.toSubscriptionItem(updated, st.ActiveProfileID), nil
+	}
+
+	if err := validateRemoteSubscriptionURL(trimmedSource); err != nil {
+		return SubscriptionItem{}, err
+	}
+
+	patch := profile.SubscriptionConfigPatch{
+		Name:           trimmedName,
+		URL:            trimmedSource,
+		SourceKind:     profile.SourceKindURL,
+		Format:         string(parsedFormat),
+		UseProxy:       useProxy,
+		ExcludePattern: trimmedExclude,
+	}
+	updated, err := s.store.UpdateSubscriptionConfig(trimmedID, patch)
+	if err != nil {
+		return SubscriptionItem{}, fmt.Errorf("update subscription config: %w", err)
+	}
+
+	s.notifyStateChanged()
+	return s.toSubscriptionItem(updated, st.ActiveProfileID), nil
 }
 
 // DeleteSubscription 删除订阅源及其关联的 Draft/Applied 配置。
@@ -250,15 +357,29 @@ func (s *KiteService) RefreshSubscription(ctx context.Context, id string, usePro
 	return s.toSubscriptionItem(updated, st.ActiveProfileID), nil
 }
 
-// ApplySubscription 先经 Helper 校验 Draft 配置，再原子切换为 Applied 并重载或拉起 Core。
+// ApplySubscription 先经 Helper 校验 Draft 配置，再原子切换为 Applied 并重载或拉起 Core；无待生效 Draft 时允许切换回已有 Applied 配置。
 func (s *KiteService) ApplySubscription(ctx context.Context, id string) (CoreStatus, error) {
 	st, err := s.store.State()
 	if err != nil {
 		return CoreStatus{}, fmt.Errorf("read profile state: %w", err)
 	}
 
-	if err := s.store.ApplyDraft(ctx, id, s.validateWithHelper); err != nil {
-		return CoreStatus{}, fmt.Errorf("apply subscription: %w", err)
+	if s.store.HasDraft(id) {
+		if err := s.store.ApplyDraft(ctx, id, s.validateWithHelper); err != nil {
+			return CoreStatus{}, fmt.Errorf("apply subscription: %w", err)
+		}
+	} else {
+		canonicalBytes, readErr := s.store.ReadApplied(id)
+		if readErr != nil {
+			return CoreStatus{}, fmt.Errorf("apply subscription: %w", readErr)
+		}
+		if err := s.validateWithHelper(ctx, canonicalBytes); err != nil {
+			return CoreStatus{}, fmt.Errorf("apply subscription: %w", err)
+		}
+		st.ActiveProfileID = id
+		if err := s.store.SaveState(st); err != nil {
+			return CoreStatus{}, fmt.Errorf("save active profile: %w", err)
+		}
 	}
 
 	canonicalBytes, err := s.store.ReadApplied(id)
@@ -347,6 +468,18 @@ func (s *KiteService) proxyURLForMode(st profile.State, useProxy bool) string {
 		port = profile.DefaultMixedPort
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d", port)
+}
+
+func validateRemoteSubscriptionURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("parse subscription url %q: %w", raw, subscription.ErrInvalidURL)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("validate subscription url %q: %w", raw, subscription.ErrInvalidURL)
+	}
+	return nil
 }
 
 func parseSubscriptionFormat(raw string) (subscription.Format, error) {

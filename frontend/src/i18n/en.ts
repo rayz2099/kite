@@ -18,6 +18,8 @@ export const en = {
   "topbar.systemProxy": "System Proxy",
   "topbar.tunMode": "TUN Mode",
   "topbar.installHelperHint": "Install Helper",
+  "banner.helperUpdateTitle": "Helper Outdated",
+  "banner.updateHelper": "Update Helper",
 
   "common.cancel": "Cancel",
   "common.confirm": "Confirm",
@@ -27,7 +29,7 @@ export const en = {
   "common.none": "None",
   "common.never": "Never",
 
-  "badge.applied": "Applied",
+  "badge.applied": "Active",
   "badge.draft": "Draft",
 
   "mode.rule": "Rule",
@@ -112,6 +114,7 @@ export const en = {
   "sources.copyPath": "Copy Path",
   "sources.copied": "Copied",
   "sources.refresh": "Refresh",
+  "sources.edit": "Edit",
   "sources.apply": "Apply",
   "sources.deleteTitle": "Delete",
   "sources.direct": "Direct",
@@ -138,6 +141,7 @@ export const en = {
   "settings.groupSystem": "System",
   "settings.launchAtLogin": "Launch at Login",
   "settings.autoStartProxy": "Auto-start Proxy",
+  "settings.showTraySpeed": "Menu Bar Speed",
 
   "settings.groupDiagnostics": "Helper & Diagnostics",
   "settings.helper": "Helper",
@@ -145,6 +149,7 @@ export const en = {
   "settings.reinstall": "Reinstall",
   "settings.uninstall": "Uninstall",
   "settings.logLevel": "Log Level",
+  "settings.logError": "Error",
   "settings.logInfo": "Info",
   "settings.logDebug": "Debug",
   "settings.logs": "Logs",

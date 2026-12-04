@@ -97,6 +97,7 @@ func (s *KiteService) GetSettings(_ context.Context) (Settings, error) {
 		Language:           st.Language,
 		LaunchAtLogin:      s.desktop.OpenAtLogin(),
 		AutoStartProxy:     st.AutoStartProxy,
+		ShowTraySpeed:      st.ShowTraySpeedEnabled(),
 		TUNEnabled:         st.TUNEnabled,
 		SystemProxyEnabled: st.SystemProxyEnabled,
 		MixedPort:          st.MixedPort,
@@ -124,6 +125,10 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 	}
 	if req.AutoStartProxy != nil {
 		next.AutoStartProxy = *req.AutoStartProxy
+	}
+	if req.ShowTraySpeed != nil {
+		showSpeed := *req.ShowTraySpeed
+		next.ShowTraySpeed = &showSpeed
 	}
 	if req.TUNEnabled != nil {
 		next.TUNEnabled = *req.TUNEnabled
