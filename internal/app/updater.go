@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,6 +34,9 @@ const (
 	maxUpdateAssetBytes int64 = 256 << 20
 	maxChecksumBytes    int64 = 1 << 20
 	updateDownloadTimeout     = 5 * time.Minute
+
+	updateSchedulerInitialDelay = 15 * time.Second
+	updateSchedulerCheckTimeout = 30 * time.Second
 )
 
 var (
@@ -81,12 +85,14 @@ func (s *KiteService) CheckUpdate(ctx context.Context, useProxy bool) (UpdateInf
 		var statusErr *subscription.HTTPStatusError
 		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
 			// 仓库尚未发布任何 Release 时按无更新处理，避免向用户误报异常错误。
-			return UpdateInfo{
+			info := UpdateInfo{
 				CurrentVersion: cleanVersion(s.version),
 				LatestVersion:  cleanVersion(s.version),
 				HasUpdate:      false,
 				ReleaseURL:     githubReleasesPageURL,
-			}, nil
+			}
+			s.setCachedUpdate(info)
+			return info, nil
 		}
 		return UpdateInfo{}, fmt.Errorf("check update: %w", err)
 	}
@@ -108,12 +114,14 @@ func (s *KiteService) CheckUpdate(ctx context.Context, useProxy bool) (UpdateInf
 	}
 	current := cleanVersion(s.version)
 	if !found {
-		return UpdateInfo{
+		info := UpdateInfo{
 			CurrentVersion: current,
 			LatestVersion:  current,
 			HasUpdate:      false,
 			ReleaseURL:     githubReleasesPageURL,
-		}, nil
+		}
+		s.setCachedUpdate(info)
+		return info, nil
 	}
 
 	latest := cleanVersion(rel.TagName)
@@ -136,7 +144,85 @@ func (s *KiteService) CheckUpdate(ctx context.Context, useProxy bool) (UpdateInf
 		info.ChecksumURL = checksumURL
 	}
 
+	s.setCachedUpdate(info)
 	return info, nil
+}
+
+// StartUpdateScheduler 按持久化间隔在后台定期检查新版本并缓存结果，直至 ctx 取消退出。
+func (s *KiteService) StartUpdateScheduler(ctx context.Context) {
+	if !waitContextDelay(ctx, updateSchedulerInitialDelay) {
+		return
+	}
+	s.runScheduledUpdateCheck(ctx)
+
+	for {
+		interval := s.updateCheckInterval()
+		if !waitContextDelay(ctx, interval) {
+			return
+		}
+		s.runScheduledUpdateCheck(ctx)
+	}
+}
+
+func (s *KiteService) runScheduledUpdateCheck(ctx context.Context) {
+	st, err := s.store.State()
+	if err != nil || !st.AutoCheckUpdateEnabled() {
+		return
+	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, updateSchedulerCheckTimeout)
+	defer cancel()
+
+	coreRunning := false
+	if status, statusErr := s.ipc.Status(checkCtx); statusErr == nil && status.Running {
+		coreRunning = true
+	}
+
+	info, err := s.CheckUpdate(checkCtx, coreRunning)
+	if err != nil {
+		s.logger.WarnContext(checkCtx, "scheduled update check", slog.Any("err", err))
+		return
+	}
+	if info.HasUpdate {
+		s.notifyStateChanged()
+	}
+}
+
+func (s *KiteService) updateCheckInterval() time.Duration {
+	hours := 6
+	if st, err := s.store.State(); err == nil && st.UpdateIntervalHours > 0 {
+		hours = st.UpdateIntervalHours
+	}
+	return time.Duration(hours) * time.Hour
+}
+
+func (s *KiteService) setCachedUpdate(info UpdateInfo) {
+	copied := info
+	s.updateMu.Lock()
+	s.latestUpdate = &copied
+	s.updateMu.Unlock()
+}
+
+func (s *KiteService) cachedUpdate() *UpdateInfo {
+	s.updateMu.RLock()
+	cached := s.latestUpdate
+	s.updateMu.RUnlock()
+	if cached == nil {
+		return nil
+	}
+	copied := *cached
+	return &copied
+}
+
+func waitContextDelay(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // InstallUpdate 下载当前平台对应的最新安装包并执行强制 SHA-256 校验，通过后拉起平台安装器并触发应用退出重启。

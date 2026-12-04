@@ -139,8 +139,9 @@ export function formatSubscriptionFormat(
     case "clash":
       return t("format.clash");
     case "ss-url":
-    case "ss-url-b64":
       return t("format.ss-url");
+    case "ss-url-b64":
+      return t("format.ss-url-b64");
     case "singbox":
       return t("format.singbox");
     default:

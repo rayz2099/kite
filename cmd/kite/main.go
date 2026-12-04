@@ -23,7 +23,7 @@ import (
 
 const (
 	appName      = "Kite"
-	appVersion   = "0.0.2-alpha.4"
+	appVersion   = "0.0.2-alpha.5"
 	windowWidth  = 1040
 	windowHeight = 720
 	minWidth     = 820
@@ -177,6 +177,12 @@ func run(args []string) error {
 		}
 		trayCtrl = ctrl
 		app.RegisterStateHook(svc, ctrl.RefreshAsync)
+
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			svc.StartUpdateScheduler(appCtx)
+		}()
 
 		if initialState.AutoStartProxy && initialState.ActiveProfileID != "" {
 			bgWG.Add(1)

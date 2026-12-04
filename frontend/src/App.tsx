@@ -61,12 +61,15 @@ const INITIAL_SETTINGS: Settings = {
   showTraySpeed: false,
   tunEnabled: false,
   systemProxyEnabled: false,
+  allowLan: false,
   mixedPort: 1088,
   mode: "rule",
   logLevel: "error",
   logDir: "",
   helperLogPath: "",
-  version: "v0.0.2-alpha.4",
+  version: "v0.0.2-alpha.5",
+  autoCheckUpdate: true,
+  updateIntervalHours: 6,
 };
 
 function toErrorMessage(err: unknown): string {
@@ -89,7 +92,7 @@ export function App() {
   const { setLocalePref, t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>("activity");
   const [state, setState] = useState<AppState>({
-    version: "v0.0.2-alpha.4",
+    version: "v0.0.2-alpha.5",
     helperVersion: "",
     helperNeedsUpdate: false,
     systemProxyEnabled: false,
@@ -135,6 +138,9 @@ export function App() {
       listSubscriptions(),
     ]);
     setState({ ...nextState, subscriptions });
+    if (nextState.latestUpdate) {
+      setUpdateInfo(nextState.latestUpdate);
+    }
     setSettings((prev) => ({
       ...prev,
       tunEnabled: nextState.core.tunEnabled,
@@ -160,6 +166,9 @@ export function App() {
         listSubscriptions(),
       ]);
       setState({ ...nextState, subscriptions });
+      if (nextState.latestUpdate) {
+        setUpdateInfo(nextState.latestUpdate);
+      }
       setSettings(nextSettings);
       setLocalePref(normalizeLocalePref(nextSettings.language));
       setLatencies((prev) => {
@@ -225,7 +234,11 @@ export function App() {
       if (req.language !== undefined) {
         setLocalePref(normalizeLocalePref(updated.language));
       }
-      if (req.mixedPort !== undefined || req.mode !== undefined) {
+      if (
+        req.mixedPort !== undefined ||
+        req.mode !== undefined ||
+        req.allowLan !== undefined
+      ) {
         const nextState = await getState();
         setState(nextState);
       }
@@ -456,7 +469,7 @@ export function App() {
     }
   }
 
-  const version = state.version || settings.version || "v0.0.2-alpha.4";
+  const version = state.version || settings.version || "v0.0.2-alpha.5";
 
   return (
     <AppShell
@@ -497,6 +510,7 @@ export function App() {
         <ActivityPage
           core={state.core}
           mixedPort={settings.mixedPort || 1088}
+          allowLan={settings.allowLan}
           activeSub={activeSub}
           groups={state.groups}
           latencies={latencies}
@@ -515,6 +529,7 @@ export function App() {
         <OverviewPage
           core={state.core}
           mixedPort={settings.mixedPort || 1088}
+          allowLan={settings.allowLan}
           activeSub={activeSub}
           totalNodes={totalNodes}
           busyAction={busyAction}

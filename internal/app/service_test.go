@@ -886,12 +886,13 @@ func TestKiteServiceSettingsLogsAndUninstall(t *testing.T) {
 		t.Fatalf("ApplySubscription: %v", err)
 	}
 
-	// 3. UpdateSettings applies theme, launchAtLogin, logLevel, mixedPort, systemProxyEnabled, mode.
+	// 3. UpdateSettings applies theme, launchAtLogin, logLevel, mixedPort, systemProxyEnabled, allowLan, mode.
 	themeDark := "dark"
 	langZH := "zh"
 	loginOn := true
 	autoStart := true
 	sysProxyOn := true
+	allowLANOn := true
 	port := 7891
 	modeGlobalVal := "global"
 	levelDebug := "debug"
@@ -901,6 +902,7 @@ func TestKiteServiceSettingsLogsAndUninstall(t *testing.T) {
 		LaunchAtLogin:      &loginOn,
 		AutoStartProxy:     &autoStart,
 		SystemProxyEnabled: &sysProxyOn,
+		AllowLAN:           &allowLANOn,
 		MixedPort:          &port,
 		Mode:               &modeGlobalVal,
 		LogLevel:           &levelDebug,
@@ -908,7 +910,7 @@ func TestKiteServiceSettingsLogsAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
-	if updated.Theme != "dark" || updated.Language != "zh" || !updated.LaunchAtLogin || !updated.AutoStartProxy || !updated.SystemProxyEnabled || updated.MixedPort != 7891 || updated.Mode != "global" || updated.LogLevel != "debug" {
+	if updated.Theme != "dark" || updated.Language != "zh" || !updated.LaunchAtLogin || !updated.AutoStartProxy || !updated.SystemProxyEnabled || !updated.AllowLAN || updated.MixedPort != 7891 || updated.Mode != "global" || updated.LogLevel != "debug" {
 		t.Fatalf("unexpected updated settings: %+v", updated)
 	}
 	if h.desktop.setLoginCalls != 1 {
@@ -931,8 +933,8 @@ func TestKiteServiceSettingsLogsAndUninstall(t *testing.T) {
 	}
 	inbounds, _ := runtimeDoc["inbounds"].([]any)
 	mixedObj, _ := inbounds[0].(map[string]any)
-	if mixedObj["set_system_proxy"] != true || int(mixedObj["listen_port"].(float64)) != 7891 {
-		t.Fatalf("expected mixed inbound overridden with set_system_proxy=true port=7891, got %+v", mixedObj)
+	if mixedObj["set_system_proxy"] != true || mixedObj["listen"] != "0.0.0.0" || int(mixedObj["listen_port"].(float64)) != 7891 {
+		t.Fatalf("expected mixed inbound overridden with set_system_proxy=true listen=0.0.0.0 port=7891, got %+v", mixedObj)
 	}
 
 	// 4. SetSystemProxyEnabled(false) reloads Core and updates status.

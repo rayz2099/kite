@@ -105,12 +105,15 @@ func (s *KiteService) GetSettings(_ context.Context) (Settings, error) {
 		ShowTraySpeed:      st.ShowTraySpeedEnabled(),
 		TUNEnabled:         st.TUNEnabled,
 		SystemProxyEnabled: st.SystemProxyEnabled,
+		AllowLAN:           st.AllowLAN,
 		MixedPort:          st.MixedPort,
 		Mode:               st.Mode,
 		LogLevel:           st.LogLevel,
-		LogDir:             s.logDir,
-		HelperLogPath:      s.helperLogPath,
-		Version:            s.version,
+		LogDir:              s.logDir,
+		HelperLogPath:       s.helperLogPath,
+		Version:             s.version,
+		AutoCheckUpdate:     st.AutoCheckUpdateEnabled(),
+		UpdateIntervalHours: st.UpdateIntervalHours,
 	}, nil
 }
 
@@ -141,6 +144,9 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 	if req.SystemProxyEnabled != nil {
 		next.SystemProxyEnabled = *req.SystemProxyEnabled
 	}
+	if req.AllowLAN != nil {
+		next.AllowLAN = *req.AllowLAN
+	}
 	if req.MixedPort != nil {
 		next.MixedPort = *req.MixedPort
 	}
@@ -150,6 +156,13 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 	if req.LogLevel != nil {
 		next.LogLevel = *req.LogLevel
 	}
+	if req.AutoCheckUpdate != nil {
+		autoCheck := *req.AutoCheckUpdate
+		next.AutoCheckUpdate = &autoCheck
+	}
+	if req.UpdateIntervalHours != nil {
+		next.UpdateIntervalHours = *req.UpdateIntervalHours
+	}
 
 	normalized, err := profile.NormalizeState(next)
 	if err != nil {
@@ -158,6 +171,7 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 
 	proxyChanged := normalized.TUNEnabled != current.TUNEnabled ||
 		normalized.SystemProxyEnabled != current.SystemProxyEnabled ||
+		normalized.AllowLAN != current.AllowLAN ||
 		normalized.MixedPort != current.MixedPort
 	modeChanged := normalized.Mode != current.Mode
 	themeChanged := normalized.Theme != current.Theme

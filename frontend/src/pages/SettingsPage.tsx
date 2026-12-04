@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Download,
   FileCode2,
   FolderOpen,
@@ -23,6 +24,7 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Wifi,
   Zap,
 } from "lucide-react";
 import type {
@@ -70,6 +72,8 @@ const LOG_LEVELS: Array<{ value: LogLevel; labelKey: MessageKey }> = [
   { value: "info", labelKey: "settings.logInfo" },
   { value: "debug", labelKey: "settings.logDebug" },
 ];
+
+const UPDATE_INTERVAL_OPTIONS = [1, 6, 12, 24] as const;
 
 /** 设置页：采用 macOS System Settings 四分组毛玻璃卡片，图标优先且零冗长文案。 */
 export function SettingsPage({
@@ -250,6 +254,19 @@ export function SettingsPage({
               disabled={busyAction === "systemProxy" || !helperReady}
               label={t("settings.systemProxy")}
               onChange={onToggleSystemProxy}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Wifi className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.allowLan")}</span>
+            </div>
+            <GlassSwitch
+              checked={settings.allowLan}
+              disabled={isSettingsBusy}
+              label={t("settings.allowLan")}
+              onChange={(next) => void onUpdateSettings({ allowLan: next })}
             />
           </div>
 
@@ -550,6 +567,47 @@ export function SettingsPage({
             )}
           </div>
 
+          {/* 定时自动检查更新 */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Clock className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.autoCheckUpdate")}</span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              {settings.autoCheckUpdate && (
+                <div className="relative inline-flex items-center">
+                  <select
+                    value={settings.updateIntervalHours || 6}
+                    disabled={isSettingsBusy}
+                    onChange={(e) =>
+                      void onUpdateSettings({
+                        updateIntervalHours: Number.parseInt(e.target.value, 10),
+                      })
+                    }
+                    aria-label={t("settings.updateInterval")}
+                    title={t("settings.updateInterval")}
+                    className="glass-input font-mono-num cursor-pointer appearance-none rounded-xl py-1 pl-2.5 pr-7 text-[11px] font-semibold text-[var(--text-primary)] disabled:opacity-45"
+                  >
+                    {UPDATE_INTERVAL_OPTIONS.map((hours) => (
+                      <option key={hours} value={hours}>
+                        {t("settings.intervalHours", { hours })}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
+                </div>
+              )}
+              <GlassSwitch
+                checked={settings.autoCheckUpdate}
+                disabled={isSettingsBusy}
+                label={t("settings.autoCheckUpdate")}
+                onChange={(next) =>
+                  void onUpdateSettings({ autoCheckUpdate: next })
+                }
+              />
+            </div>
+          </div>
+
           {/* 底部品牌版本与 GitHub Release 检查更新行 */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-[12px] text-[var(--text-muted)]">
             <div className="flex items-center gap-2">
@@ -558,7 +616,7 @@ export function SettingsPage({
                 Kite
               </span>
               <span className="font-mono-num">
-                {settings.version || "v0.0.2-alpha.4"}
+                {settings.version || "v0.0.2-alpha.5"}
               </span>
             </div>
 

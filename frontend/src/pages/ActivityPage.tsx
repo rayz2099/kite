@@ -25,6 +25,7 @@ type BreakdownTab = "client" | "domain" | "policy";
 interface ActivityPageProps {
   core: CoreStatus;
   mixedPort: number;
+  allowLan: boolean;
   activeSub: SubscriptionItem | undefined;
   groups: PolicyGroup[];
   latencies: Record<string, number>;
@@ -175,6 +176,7 @@ function Sparkline({
 export function ActivityPage({
   core,
   mixedPort,
+  allowLan,
   activeSub,
   groups,
   latencies,
@@ -378,7 +380,7 @@ export function ActivityPage({
         <div className="min-w-0">
           <div className="meta-label">{t("overview.metaPort")}</div>
           <div className="font-mono-num mt-0.5 truncate text-[14px] font-semibold text-[var(--text-primary)]">
-            127.0.0.1:{mixedPort}
+            {allowLan ? "0.0.0.0" : "127.0.0.1"}:{mixedPort}
           </div>
         </div>
 

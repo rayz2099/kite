@@ -29,6 +29,7 @@ export interface AppState {
   core: CoreStatus;
   groups: PolicyGroup[];
   subscriptions: SubscriptionItem[];
+  latestUpdate?: UpdateInfo;
 }
 
 /** ConnectionSummary 描述单条活跃连接的摘要信息，供前端 Activity 视图展示。 */
@@ -76,12 +77,15 @@ export interface Settings {
   showTraySpeed: boolean;
   tunEnabled: boolean;
   systemProxyEnabled: boolean;
+  allowLan: boolean;
   mixedPort: number;
   mode: string;
   logLevel: string;
   logDir: string;
   helperLogPath: string;
   version: string;
+  autoCheckUpdate: boolean;
+  updateIntervalHours: number;
 }
 
 /** SubscriptionItem 描述订阅源在界面中的完整视图，聚合持久化元数据与 Draft/Applied 状态。 */
@@ -136,9 +140,12 @@ export interface UpdateSettingsRequest {
   showTraySpeed?: boolean;
   tunEnabled?: boolean;
   systemProxyEnabled?: boolean;
+  allowLan?: boolean;
   mixedPort?: number;
   mode?: string;
   logLevel?: string;
+  autoCheckUpdate?: boolean;
+  updateIntervalHours?: number;
 }
 
 // ---- Services ----
@@ -232,6 +239,10 @@ export const KiteService = {
   /** StartCore 使用当前已生效的 Applied Profile 启动 Core，并同步恢复持久化的 Outbound Mode。 */
   startCore(): Promise<CoreStatus> {
     return call("KiteService.StartCore");
+  },
+  /** StartUpdateScheduler 按持久化间隔在后台定期检查新版本并缓存结果，直至 ctx 取消退出。 */
+  startUpdateScheduler(): Promise<void> {
+    return call("KiteService.StartUpdateScheduler");
   },
   /** StopCore 请求特权 Helper 停止运行中的 Core。 */
   stopCore(): Promise<CoreStatus> {

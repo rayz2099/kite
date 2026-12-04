@@ -692,3 +692,58 @@ func TestStoreSubscriptionUseProxy(t *testing.T) {
 		t.Fatalf("SetSubscriptionProxy(missing) err = %v, want %v", err, ErrNotFound)
 	}
 }
+
+func TestSynthesizeAllowLANOverride(t *testing.T) {
+	t.Parallel()
+
+	nativeConfig := []byte(`{
+		"inbounds": [
+			{"type": "mixed", "tag": "mixed-in", "listen": "0.0.0.0", "listen_port": 1088}
+		],
+		"outbounds": [{"type": "direct", "tag": "direct-out"}]
+	}`)
+
+	tests := []struct {
+		name       string
+		allowLAN   bool
+		wantListen string
+	}{
+		{
+			name:       "allowLan false forces loopback override",
+			allowLAN:   false,
+			wantListen: "127.0.0.1",
+		},
+		{
+			name:       "allowLan true binds all interfaces",
+			allowLAN:   true,
+			wantListen: "0.0.0.0",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := SynthOptions{
+				Platform:     "darwin",
+				AllowLAN:     tc.allowLAN,
+				NativeConfig: nativeConfig,
+			}
+			out, err := Synthesize(opts)
+			if err != nil {
+				t.Fatalf("Synthesize() unexpected error: %v", err)
+			}
+
+			var doc map[string]any
+			if err := json.Unmarshal(out, &doc); err != nil {
+				t.Fatalf("unmarshal synthesized config: %v", err)
+			}
+			inbounds, _ := doc["inbounds"].([]any)
+			mixedObj, _ := inbounds[0].(map[string]any)
+			gotListen, _ := mixedObj["listen"].(string)
+			if gotListen != tc.wantListen {
+				t.Fatalf("mixed-in listen = %q, want %q", gotListen, tc.wantListen)
+			}
+		})
+	}
+}

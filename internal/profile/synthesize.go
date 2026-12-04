@@ -32,6 +32,8 @@ type SynthOptions struct {
 	TUNEnabled bool
 	// SystemProxyEnabled 控制 mixed 入站是否开启系统代理，始终覆盖订阅默认值。
 	SystemProxyEnabled bool
+	// AllowLAN 控制 mixed 入站监听地址为 0.0.0.0（开启）或 127.0.0.1（关闭），始终优先覆盖订阅默认值。
+	AllowLAN bool
 	// MixedPort 大于 0 时覆盖 mixed 入站的监听端口。
 	MixedPort int
 	// Mode 非空时覆盖 experimental.clash_api.default_mode。
@@ -281,10 +283,15 @@ func ensureNativeTUNInbound(doc map[string]any) {
 	doc["inbounds"] = append(inbounds, defaultTUN)
 }
 
-// applyLocalOverrides 确保客户端本地设置（系统代理、混合端口与默认路由模式）始终优先覆盖订阅配置中的默认值。
+// applyLocalOverrides 确保客户端本地设置（系统代理、局域网共享、混合端口与默认路由模式）始终优先覆盖订阅配置中的默认值。
 func applyLocalOverrides(doc map[string]any, opts SynthOptions) {
 	if mixed := findMixedInbound(doc); mixed != nil {
 		mixed["set_system_proxy"] = opts.SystemProxyEnabled
+		if opts.AllowLAN {
+			mixed["listen"] = "0.0.0.0"
+		} else {
+			mixed["listen"] = "127.0.0.1"
+		}
 		if opts.MixedPort > 0 {
 			mixed["listen_port"] = opts.MixedPort
 		}

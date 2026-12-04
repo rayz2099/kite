@@ -419,3 +419,101 @@ func TestKiteServiceInstallUpdate(t *testing.T) {
 		}
 	})
 }
+
+func TestAutoCheckUpdateSettingsAndCaching(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"tag_name":     "v0.0.2-alpha.6",
+				"html_url":     "https://github.com/rayz2099/kite/releases/tag/v0.0.2-alpha.6",
+				"published_at": "2026-12-04T15:00:00Z",
+				"body":         "Scheduled check test",
+				"draft":        false,
+				"prerelease":   true,
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	store, err := profile.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	svc, err := NewKiteService(Config{
+		IPCClient:    ipc.NewClient("/tmp/unused-kite-sched-test.sock"),
+		Store:        store,
+		Version:      "0.0.2-alpha.5",
+		UpdateAPIURL: srv.URL,
+		Desktop:      &fakeDesktopRuntime{},
+	})
+	if err != nil {
+		t.Fatalf("NewKiteService: %v", err)
+	}
+
+	ctx := context.Background()
+
+	// 1. 默认设置应为 AutoCheckUpdate=true、UpdateIntervalHours=6，且首次未检查前 LatestUpdate 为 nil。
+	settings, err := svc.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if !settings.AutoCheckUpdate || settings.UpdateIntervalHours != profile.DefaultUpdateIntervalHours {
+		t.Fatalf("defaults = (AutoCheckUpdate=%v, UpdateIntervalHours=%d), want (true, %d)",
+			settings.AutoCheckUpdate, settings.UpdateIntervalHours, profile.DefaultUpdateIntervalHours)
+	}
+	stBefore, err := svc.GetState(ctx)
+	if err != nil {
+		t.Fatalf("GetState(before): %v", err)
+	}
+	if stBefore.LatestUpdate != nil {
+		t.Fatalf("expected LatestUpdate=nil before check, got %+v", stBefore.LatestUpdate)
+	}
+
+	// 2. 非法间隔（非 1/6/12/24）必须被拒绝。
+	invalidInterval := 5
+	if _, err := svc.UpdateSettings(ctx, UpdateSettingsRequest{UpdateIntervalHours: &invalidInterval}); !errors.Is(err, profile.ErrInvalidUpdateInterval) {
+		t.Fatalf("UpdateSettings(invalid interval) err = %v, want %v", err, profile.ErrInvalidUpdateInterval)
+	}
+
+	// 3. 合法更新持久化并生效。
+	autoOff := false
+	interval12 := 12
+	updated, err := svc.UpdateSettings(ctx, UpdateSettingsRequest{
+		AutoCheckUpdate:     &autoOff,
+		UpdateIntervalHours: &interval12,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings(valid): %v", err)
+	}
+	if updated.AutoCheckUpdate || updated.UpdateIntervalHours != 12 {
+		t.Fatalf("updated = (AutoCheckUpdate=%v, UpdateIntervalHours=%d), want (false, 12)",
+			updated.AutoCheckUpdate, updated.UpdateIntervalHours)
+	}
+
+	// AutoCheckUpdate=false 时定时检查应直接跳过，不刷新缓存。
+	svc.runScheduledUpdateCheck(ctx)
+	stSkipped, err := svc.GetState(ctx)
+	if err != nil {
+		t.Fatalf("GetState(skipped): %v", err)
+	}
+	if stSkipped.LatestUpdate != nil {
+		t.Fatalf("expected LatestUpdate=nil when AutoCheckUpdate=false, got %+v", stSkipped.LatestUpdate)
+	}
+
+	// 4. 重新开启后执行定时检查，AppState.LatestUpdate 应命中缓存。
+	autoOn := true
+	if _, err := svc.UpdateSettings(ctx, UpdateSettingsRequest{AutoCheckUpdate: &autoOn}); err != nil {
+		t.Fatalf("UpdateSettings(autoOn): %v", err)
+	}
+	svc.runScheduledUpdateCheck(ctx)
+	stAfter, err := svc.GetState(ctx)
+	if err != nil {
+		t.Fatalf("GetState(after): %v", err)
+	}
+	if stAfter.LatestUpdate == nil || !stAfter.LatestUpdate.HasUpdate || stAfter.LatestUpdate.LatestVersion != "0.0.2-alpha.6" {
+		t.Fatalf("unexpected cached LatestUpdate: %+v", stAfter.LatestUpdate)
+	}
+}

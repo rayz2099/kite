@@ -51,6 +51,7 @@ type AppState struct {
 	Core               CoreStatus         `json:"core"`
 	Groups             []PolicyGroup      `json:"groups"`
 	Subscriptions      []SubscriptionItem `json:"subscriptions"`
+	LatestUpdate       *UpdateInfo        `json:"latestUpdate,omitempty"`
 }
 
 // Settings 描述客户端持久化偏好、开机自启与日志路径信息，供设置页展示与编辑。
@@ -62,12 +63,15 @@ type Settings struct {
 	ShowTraySpeed      bool   `json:"showTraySpeed"`
 	TUNEnabled         bool   `json:"tunEnabled"`
 	SystemProxyEnabled bool   `json:"systemProxyEnabled"`
+	AllowLAN           bool   `json:"allowLan"`
 	MixedPort          int    `json:"mixedPort"`
 	Mode               string `json:"mode"`
 	LogLevel           string `json:"logLevel"`
-	LogDir             string `json:"logDir"`
-	HelperLogPath      string `json:"helperLogPath"`
-	Version            string `json:"version"`
+	LogDir              string `json:"logDir"`
+	HelperLogPath       string `json:"helperLogPath"`
+	Version             string `json:"version"`
+	AutoCheckUpdate     bool   `json:"autoCheckUpdate"`
+	UpdateIntervalHours int    `json:"updateIntervalHours"`
 }
 
 // UpdateSettingsRequest 描述设置页的增量更新请求，仅非空指针字段会覆盖对应持久化设置。
@@ -79,9 +83,12 @@ type UpdateSettingsRequest struct {
 	ShowTraySpeed      *bool   `json:"showTraySpeed,omitempty"`
 	TUNEnabled         *bool   `json:"tunEnabled,omitempty"`
 	SystemProxyEnabled *bool   `json:"systemProxyEnabled,omitempty"`
+	AllowLAN           *bool   `json:"allowLan,omitempty"`
 	MixedPort          *int    `json:"mixedPort,omitempty"`
-	Mode               *string `json:"mode,omitempty"`
-	LogLevel           *string `json:"logLevel,omitempty"`
+	Mode                *string `json:"mode,omitempty"`
+	LogLevel            *string `json:"logLevel,omitempty"`
+	AutoCheckUpdate     *bool   `json:"autoCheckUpdate,omitempty"`
+	UpdateIntervalHours *int    `json:"updateIntervalHours,omitempty"`
 }
 
 // TrafficBucket 描述按进程、域名或策略聚合后的流量统计桶。

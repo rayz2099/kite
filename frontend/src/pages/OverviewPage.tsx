@@ -19,6 +19,7 @@ import { useI18n, type MessageKey } from "../i18n";
 interface OverviewPageProps {
   core: CoreStatus;
   mixedPort: number;
+  allowLan: boolean;
   activeSub: SubscriptionItem | undefined;
   totalNodes: number;
   busyAction: string | null;
@@ -45,6 +46,7 @@ const OUTBOUND_MODES: Array<{
 export function OverviewPage({
   core,
   mixedPort,
+  allowLan,
   activeSub,
   totalNodes,
   busyAction,
@@ -67,6 +69,7 @@ export function OverviewPage({
     OUTBOUND_MODES.find((m) => m.value === core.mode) ?? OUTBOUND_MODES[0];
   const profileName =
     activeSub?.name || core.activeProfileName || t("common.none");
+  const listenHost = allowLan ? "0.0.0.0" : "127.0.0.1";
   const nodeCount = activeSub?.nodeCount ?? totalNodes;
 
   /** 点击元数据条中的出站模式时循环切换，减少跳转步骤。 */
@@ -130,7 +133,7 @@ export function OverviewPage({
         <div className="min-w-0">
           <div className="meta-label">{t("overview.metaPort")}</div>
           <div className="font-mono-num mt-0.5 truncate text-[14px] font-semibold text-[var(--text-primary)]">
-            127.0.0.1:{mixedPort}
+            {listenHost}:{mixedPort}
           </div>
         </div>
 
@@ -231,7 +234,7 @@ export function OverviewPage({
                 {core.systemProxyEnabled ? t("status.on") : t("status.off")}
               </div>
               <div className="font-mono-num mt-1.5 text-[11px] text-[var(--text-muted)]">
-                127.0.0.1:{mixedPort}
+                {listenHost}:{mixedPort}
               </div>
             </div>
             <GlassSwitch

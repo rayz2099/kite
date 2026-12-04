@@ -39,6 +39,7 @@ export const en = {
   "format.auto": "Auto",
   "format.clash": "Clash",
   "format.ss-url": "SS-URL",
+  "format.ss-url-b64": "SS-URL (Base64)",
   "format.singbox": "sing-box",
 
   "groupType.selector": "Select",
@@ -120,6 +121,7 @@ export const en = {
   "sources.direct": "Direct",
   "sources.proxy": "Proxy",
   "sources.localBadge": "Local",
+  "sources.formatLabel": "Format",
   "sources.toggleProxyHint": "Switch fetch mode",
   "sources.expiresOn": "Expires {date}",
   "sources.expired": "Expired",
@@ -136,6 +138,7 @@ export const en = {
   "settings.groupProxy": "Proxy Takeover",
   "settings.tun": "TUN Mode",
   "settings.systemProxy": "System Proxy",
+  "settings.allowLan": "Allow LAN",
   "settings.mixedPort": "Mixed Port",
 
   "settings.groupSystem": "System",
@@ -159,6 +162,9 @@ export const en = {
   "settings.logHelper": "Helper",
   "settings.refreshLogs": "Refresh Logs",
   "settings.noLogs": "No log entries",
+  "settings.autoCheckUpdate": "Auto Check Updates",
+  "settings.updateInterval": "Check Interval",
+  "settings.intervalHours": "{hours}h",
   "settings.checkUpdate": "Check Update",
   "settings.checkingUpdate": "Checking...",
   "settings.upToDate": "Up to Date",

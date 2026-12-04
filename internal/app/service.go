@@ -23,7 +23,7 @@ import (
 
 const (
 	// DefaultVersion 为 Kite 桌面端与内置服务的默认版本号。
-	DefaultVersion = "0.0.2-alpha.4"
+	DefaultVersion = "0.0.2-alpha.5"
 
 	modeRule   = "rule"
 	modeGlobal = "global"
@@ -92,6 +92,9 @@ type KiteService struct {
 
 	hookMu        sync.RWMutex
 	onStateChange func()
+
+	updateMu     sync.RWMutex
+	latestUpdate *UpdateInfo
 }
 
 // NewKiteService 构造 GUI 应用服务，强制校验 IPC 客户端与 Profile 存储非空。
@@ -220,6 +223,7 @@ func (s *KiteService) GetState(ctx context.Context) (AppState, error) {
 		Core:               coreStatus,
 		Groups:             groups,
 		Subscriptions:      subs,
+		LatestUpdate:       s.cachedUpdate(),
 	}, nil
 }
 
@@ -511,9 +515,14 @@ func (s *KiteService) synthesizeParsed(parsed *subscription.ParseResult, tunEnab
 	if err != nil {
 		return nil, err
 	}
+	allowLAN := false
+	if st, stErr := s.store.State(); stErr == nil {
+		allowLAN = st.AllowLAN
+	}
 	opts := profile.SynthOptions{
 		Platform:     s.platform,
 		TUNEnabled:   tunEnabled,
+		AllowLAN:     allowLAN,
 		DataDir:      dataDir,
 		Nodes:        parsed.Nodes,
 		NativeConfig: parsed.NativeConfig,
@@ -535,6 +544,7 @@ func (s *KiteService) deriveRuntimeConfig(canonical []byte, st profile.State) ([
 		Platform:           s.platform,
 		TUNEnabled:         st.TUNEnabled,
 		SystemProxyEnabled: st.SystemProxyEnabled,
+		AllowLAN:           st.AllowLAN,
 		MixedPort:          st.MixedPort,
 		Mode:               st.Mode,
 		DataDir:            dataDir,

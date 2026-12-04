@@ -38,9 +38,10 @@ export const zh: Messages = {
   "mode.global": "全局",
   "mode.direct": "直连",
 
-  "format.auto": "自动",
+  "format.auto": "自动识别",
   "format.clash": "Clash",
   "format.ss-url": "SS-URL",
+  "format.ss-url-b64": "SS-URL (Base64)",
   "format.singbox": "sing-box",
 
   "groupType.selector": "手动",
@@ -122,6 +123,7 @@ export const zh: Messages = {
   "sources.direct": "直连",
   "sources.proxy": "走代理",
   "sources.localBadge": "本地",
+  "sources.formatLabel": "格式",
   "sources.toggleProxyHint": "切换拉取方式",
   "sources.expiresOn": "到期 {date}",
   "sources.expired": "已过期",
@@ -138,6 +140,7 @@ export const zh: Messages = {
   "settings.groupProxy": "代理接管",
   "settings.tun": "TUN 模式",
   "settings.systemProxy": "系统代理",
+  "settings.allowLan": "允许局域网",
   "settings.mixedPort": "混合端口",
 
   "settings.groupSystem": "系统",
@@ -161,6 +164,9 @@ export const zh: Messages = {
   "settings.logHelper": "后台服务",
   "settings.refreshLogs": "刷新日志",
   "settings.noLogs": "暂无日志",
+  "settings.autoCheckUpdate": "定时检查更新",
+  "settings.updateInterval": "检查间隔",
+  "settings.intervalHours": "{hours} 小时",
   "settings.checkUpdate": "检查更新",
   "settings.checkingUpdate": "检查中...",
   "settings.upToDate": "已是最新",

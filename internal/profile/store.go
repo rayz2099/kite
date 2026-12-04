@@ -31,6 +31,8 @@ const (
 	DefaultMixedPort = 1088
 	// DefaultLogLevel 为默认日志级别。
 	DefaultLogLevel = "error"
+	// DefaultUpdateIntervalHours 为定时检查更新的默认间隔小时数。
+	DefaultUpdateIntervalHours = 6
 	// SourceKindURL 表示订阅源来自远程 HTTP(S) 地址。
 	SourceKindURL = "url"
 	// SourceKindFile 表示订阅源来自本机文件系统路径。
@@ -54,6 +56,8 @@ var (
 	ErrInvalidPort = errors.New("invalid mixed port")
 	// ErrInvalidLogLevel 表示日志级别不在 error/info/debug 合法枚举范围内。
 	ErrInvalidLogLevel = errors.New("invalid log level")
+	// ErrInvalidUpdateInterval 表示定时检查更新间隔不在 1/6/12/24 小时合法范围内。
+	ErrInvalidUpdateInterval = errors.New("invalid update check interval")
 	// ErrInvalidStoreDir 表示持久化根目录未指定。
 	ErrInvalidStoreDir = errors.New("invalid store data directory")
 )
@@ -101,11 +105,14 @@ type State struct {
 	Language           string `json:"language"`
 	TUNEnabled         bool   `json:"tunEnabled"`
 	SystemProxyEnabled bool   `json:"systemProxyEnabled"`
+	AllowLAN           bool   `json:"allowLan"`
 	MixedPort          int    `json:"mixedPort"`
 	Mode               string `json:"mode"`
-	AutoStartProxy     bool   `json:"autoStartProxy"`
-	LogLevel           string `json:"logLevel"`
-	ShowTraySpeed      *bool  `json:"showTraySpeed,omitempty"`
+	AutoStartProxy      bool   `json:"autoStartProxy"`
+	LogLevel            string `json:"logLevel"`
+	ShowTraySpeed       *bool  `json:"showTraySpeed,omitempty"`
+	AutoCheckUpdate     *bool  `json:"autoCheckUpdate,omitempty"`
+	UpdateIntervalHours int    `json:"updateIntervalHours"`
 }
 
 // ShowTraySpeedEnabled 返回菜单栏网速显示开关，未配置时默认关闭以保持托盘简洁。
@@ -114,6 +121,14 @@ func (st State) ShowTraySpeedEnabled() bool {
 		return false
 	}
 	return *st.ShowTraySpeed
+}
+
+// AutoCheckUpdateEnabled 返回定时检查更新开关，未配置时默认开启。
+func (st State) AutoCheckUpdateEnabled() bool {
+	if st.AutoCheckUpdate == nil {
+		return true
+	}
+	return *st.AutoCheckUpdate
 }
 
 // Store 负责订阅列表、运行状态以及 Draft/Applied Profile 文件的原子化本地存储。
@@ -683,19 +698,34 @@ func NormalizeState(st State) (State, error) {
 		showSpeed := false
 		st.ShowTraySpeed = &showSpeed
 	}
+	if st.AutoCheckUpdate == nil {
+		autoCheck := true
+		st.AutoCheckUpdate = &autoCheck
+	}
+	if st.UpdateIntervalHours == 0 {
+		st.UpdateIntervalHours = DefaultUpdateIntervalHours
+	}
+	switch st.UpdateIntervalHours {
+	case 1, 6, 12, 24:
+	default:
+		return State{}, fmt.Errorf("validate update interval %d: %w", st.UpdateIntervalHours, ErrInvalidUpdateInterval)
+	}
 
 	return st, nil
 }
 
 func defaultState() State {
 	showSpeed := false
+	autoCheck := true
 	return State{
-		Theme:         DefaultTheme,
-		Language:      DefaultLanguage,
-		MixedPort:     DefaultMixedPort,
-		Mode:          DefaultMode,
-		LogLevel:      DefaultLogLevel,
-		ShowTraySpeed: &showSpeed,
+		Theme:               DefaultTheme,
+		Language:            DefaultLanguage,
+		MixedPort:           DefaultMixedPort,
+		Mode:                DefaultMode,
+		LogLevel:            DefaultLogLevel,
+		ShowTraySpeed:       &showSpeed,
+		AutoCheckUpdate:     &autoCheck,
+		UpdateIntervalHours: DefaultUpdateIntervalHours,
 	}
 }
 
@@ -718,6 +748,13 @@ func applyStateDefaults(st State) State {
 	if st.ShowTraySpeed == nil {
 		showSpeed := false
 		st.ShowTraySpeed = &showSpeed
+	}
+	if st.AutoCheckUpdate == nil {
+		autoCheck := true
+		st.AutoCheckUpdate = &autoCheck
+	}
+	if st.UpdateIntervalHours == 0 {
+		st.UpdateIntervalHours = DefaultUpdateIntervalHours
 	}
 	return st
 }

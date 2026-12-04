@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Calendar,
   Check,
+  ChevronDown,
   Clock,
   Copy,
   FileText,
@@ -55,6 +56,7 @@ const FORMAT_OPTIONS: Array<{
   { value: "auto", labelKey: "format.auto" },
   { value: "clash", labelKey: "format.clash" },
   { value: "ss-url", labelKey: "format.ss-url" },
+  { value: "ss-url-b64", labelKey: "format.ss-url-b64" },
   { value: "singbox", labelKey: "format.singbox" },
 ];
 
@@ -118,14 +120,15 @@ function formatExpireDate(unixSec: number, locale: Locale): string {
   });
 }
 
-/** 将后端返回的订阅格式值归一化到表单分段选项，避免编辑态高亮缺失。 */
+/** 将后端返回的订阅格式值归一化到表单下拉选项，避免编辑态回填错位。 */
 function normalizeFormat(raw: string | undefined): SubscriptionFormat {
   switch ((raw ?? "").toLowerCase()) {
     case "clash":
       return "clash";
     case "ss-url":
-    case "ss-url-b64":
       return "ss-url";
+    case "ss-url-b64":
+      return "ss-url-b64";
     case "singbox":
       return "singbox";
     default:
@@ -385,21 +388,23 @@ export function SourcesPage({
 
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="glass-well inline-flex rounded-xl p-0.5">
-                {FORMAT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setFormat(opt.value)}
-                    className={`tactile rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
-                      format === opt.value
-                        ? "bg-white text-zinc-950 shadow-xs dark:bg-white/16 dark:text-white"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {t(opt.labelKey)}
-                  </button>
-                ))}
+              <div className="relative inline-flex items-center">
+                <select
+                  value={format}
+                  onChange={(e) =>
+                    setFormat(e.target.value as SubscriptionFormat)
+                  }
+                  aria-label={t("sources.formatLabel")}
+                  title={t("sources.formatLabel")}
+                  className="glass-input cursor-pointer appearance-none rounded-xl py-1 pl-2.5 pr-7 text-[11px] font-semibold text-[var(--text-primary)]"
+                >
+                  {FORMAT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {t(opt.labelKey)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
               </div>
 
               {/* 仅 HTTP 链接模式展示直连 / 走代理分段开关 */}
