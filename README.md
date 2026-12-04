@@ -9,6 +9,12 @@
   Built with Go (<a href="https://github.com/egoist/mygo">mygo</a>), React, TypeScript, Tailwind CSS, and an embedded <code>sing-box</code> core.
 </p>
 
+<p align="center">
+
+English | [简体中文](./README.zh-CN.md)
+
+</p>
+
 ---
 
 ## Features
