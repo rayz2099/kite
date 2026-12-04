@@ -19,23 +19,23 @@
 
 ## 核心特性
 
-- **Surge 风格 Apple 液态玻璃界面**
-  原生 macOS `VibrancyGlass` 与 Windows Acrylic 材质，分组式侧边栏导航，顶部悬浮 `System Proxy` 与 `TUN Mode` 快捷开关，支持跟随系统的浅色/深色主题与中英文切换，并提供透明单色菜单栏 / 系统托盘图标。
+- **本地优先的 TUN 与系统代理接管**
+  提供独立的 `TUN` 与 `System Proxy` 开关及可配置的 `Mixed Port`（默认 `1088`）。本地代理参数始终覆盖订阅默认配置，切换 `TUN` 无损生效，不会丢弃当前已应用的配置状态。
 
-- **本地优先的代理接管**
-  独立的 `TUN` 与 `System Proxy` 开关，支持自定义 `Mixed Port`（默认 `1088`）。本地代理配置始终优先于订阅默认项，切换 `TUN` 无损生效，不会丢弃当前已应用的配置状态。
-
-- **实时活动与流量遥测**
-  基于 `sing-box` `TrafficManager` 驱动，提供实时上下行速率与 SVG 走势图、活跃连接检查、直连与代理流量分布，以及按 `Client / Domain / Policy` 维度的统计视图。
+- **内嵌 `sing-box` 内核与特权 Helper 进程隔离**
+  将内嵌 `sing-box` 内核托管于独立特权守护进程（macOS `launchd` LaunchDaemon / Windows Service）。首次安装授权一次，日常开关 TUN 零弹窗，关闭界面窗口后代理连接持续运行不断网。
 
 - **纯 Go 订阅引擎**
-  支持通过 HTTP/HTTPS（直连或经由代理）及本地文件拉取订阅，原生解析 Clash YAML、`ss://`、`vmess://`、`vless://`、`trojan://`、`hysteria2://`、`anytls://` 以及原生 `sing-box` JSON。采用安全的 **草稿（Draft）-> 校验（Validate）-> 原子应用（Atomic Apply）** 流程，非法配置绝不中断正在运行的内核。
+  支持通过 HTTP/HTTPS（直连或经由代理）及本地文件拉取订阅，原生解析 Clash YAML、SIP008、各类节点 URI（`ss://`、`vmess://`、`vless://`、`trojan://`、`hysteria2://`、`anytls://`）以及原生 `sing-box` JSON，内置信息节点过滤与 **草稿（Draft）-> 校验（Validate）-> 原子应用（Atomic Apply）** 流程，非法配置绝不中断运行中的内核。
 
 - **智能动态网卡路由**
-  在出站 `bind_interface` 中支持 `auto:wireguard`、`auto:tailscale` 与 `auto:cidr:<CIDR>`，后台自动探测活动网卡并在 VPN `utun` 网卡编号变化时自动热重载内核。
+  在出站 `bind_interface` 中支持 `auto:wireguard`、`auto:tailscale` 与 `auto:cidr:<CIDR>`，后台自动探测活动网卡并在 VPN `utun` 网卡编号变化时热重载内核。
 
-- **版本更新与诊断能力**
-  内置 GitHub Releases 更新检测、结构化文件日志，以及特权 Helper 的一键安装与生命周期管理。
+- **实时活动与流量遥测**
+  基于 `sing-box` `TrafficManager` 驱动，实时采集上下行速率、活跃连接、直连与代理流量分布，以及按 `Client / Domain / Policy` 维度的流量统计。
+
+- **跨平台原生安装包、更新与诊断**
+  提供 macOS（`.dmg`）、Windows（NSIS `-setup.exe`）与 Linux（`.deb`）原生安装包，内置 GitHub Releases 版本更新检测与结构化文件日志诊断。
 
 ---
 

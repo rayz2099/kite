@@ -19,23 +19,23 @@ English | [简体中文](./README.zh-CN.md)
 
 ## Features
 
-- **Surge-Inspired Apple Liquid Glass UI**
-  Native macOS `VibrancyGlass` and Windows Acrylic materials, grouped sidebar navigation, top floating `System Proxy` and `TUN Mode` toggles, Light/Dark themes with system-following EN/ZH localization, and a transparent monochrome Menu Bar / System Tray icon.
+- **Local-First TUN & System Proxy Takeover**
+  Independent `TUN` and `System Proxy` toggles with a configurable `Mixed Port` (default `1088`). Local proxy settings always override subscription defaults, and toggling `TUN` preserves your active profile state losslessly.
 
-- **Local-First Proxy Takeover**
-  Independent `TUN` and `System Proxy` toggles with a configurable `Mixed Port` (default `1088`). Local proxy settings always override subscription defaults, and `TUN` toggling is lossless without discarding your active profile state.
-
-- **Live Activity Telemetry**
-  Real-time upload and download throughput with SVG sparklines, active connection inspection, Direct vs. Proxy traffic split, and `Client / Domain / Policy` breakdown powered by `sing-box` `TrafficManager`.
+- **Embedded `sing-box` Core & Privileged Helper Isolation**
+  Runs an embedded `sing-box` core inside a dedicated privileged Helper daemon (macOS `launchd` LaunchDaemon / Windows Service). Requires one-time elevation during installation, eliminates repeated privilege prompts on daily TUN toggles, and keeps connections alive after closing the GUI window.
 
 - **Pure-Go Subscription Engine**
-  Fetches subscriptions over HTTP/HTTPS (Direct or via Proxy) as well as local files. Natively parses Clash YAML, `ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`, `anytls://`, and native `sing-box` JSON using a safe **Draft -> Validate -> Atomic Apply** workflow that never interrupts a running core on invalid configs.
+  Fetches subscriptions over HTTP/HTTPS (Direct or via Proxy) as well as local files. Natively parses Clash YAML, SIP008, URI schemes (`ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`, `anytls://`), and native `sing-box` JSON with automatic info-node filtering and a **Draft -> Validate -> Atomic Apply** workflow that never interrupts a running core on invalid configs.
 
 - **Smart Dynamic Interface Routing**
-  Supports `auto:wireguard`, `auto:tailscale`, and `auto:cidr:<CIDR>` in outbound `bind_interface`, with automatic background interface detection and core hot-reload whenever VPN `utun` interface numbers change.
+  Supports `auto:wireguard`, `auto:tailscale`, and `auto:cidr:<CIDR>` in outbound `bind_interface`, with background interface detection and automatic core hot-reload whenever VPN `utun` interface indices change.
 
-- **Release Updates & Diagnostics**
-  Built-in GitHub Releases update check, structured file logging, and one-click privileged Helper installation and lifecycle management.
+- **Real-Time Activity Telemetry**
+  Powered by `sing-box` `TrafficManager`, tracking real-time upload/download throughput, active connections, Direct vs. Proxy traffic split, and `Client / Domain / Policy` traffic breakdown.
+
+- **Cross-Platform Installers, Updates & Diagnostics**
+  Ships native installers for macOS (`.dmg`), Windows (NSIS `-setup.exe`), and Linux (`.deb`), with built-in GitHub Releases update checks and structured file logging for diagnostics.
 
 ---
 
