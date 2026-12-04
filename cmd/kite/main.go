@@ -23,7 +23,7 @@ import (
 
 const (
 	appName      = "Kite"
-	appVersion   = "0.0.2-alpha.5"
+	appVersion   = "0.0.2-alpha.6"
 	windowWidth  = 1040
 	windowHeight = 720
 	minWidth     = 820
@@ -159,6 +159,7 @@ func run(args []string) error {
 			Vibrancy:             mygo.VibrancyGlass,
 			Transparent:          true,
 			TitleBarStyle:        mygo.TitleBarHiddenInset,
+			TitleBarHeight:       48,
 			TrafficLightPosition: &mygo.Point{X: 16, Y: 18},
 		}
 		mainWin = mygo.NewWindow(winOpts)

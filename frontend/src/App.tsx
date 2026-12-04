@@ -67,7 +67,7 @@ const INITIAL_SETTINGS: Settings = {
   logLevel: "error",
   logDir: "",
   helperLogPath: "",
-  version: "v0.0.2-alpha.5",
+  version: "v0.0.2-alpha.6",
   autoCheckUpdate: true,
   updateIntervalHours: 6,
 };
@@ -92,7 +92,7 @@ export function App() {
   const { setLocalePref, t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>("activity");
   const [state, setState] = useState<AppState>({
-    version: "v0.0.2-alpha.5",
+    version: "v0.0.2-alpha.6",
     helperVersion: "",
     helperNeedsUpdate: false,
     systemProxyEnabled: false,
@@ -117,6 +117,7 @@ export function App() {
     Record<string, "refresh" | "apply" | "delete" | "proxy" | undefined>
   >({});
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   useEffect(() => {
@@ -420,24 +421,30 @@ export function App() {
   async function handleCheckUpdate(useProxy: boolean) {
     setCheckingUpdate(true);
     setErrorMsg(null);
+    setUpdateError(null);
     try {
       const info = await checkUpdate(useProxy);
       setUpdateInfo(info);
     } catch (err) {
-      setErrorMsg(toErrorMessage(err));
+      const msg = toErrorMessage(err);
+      setUpdateError(msg);
+      setErrorMsg(msg);
     } finally {
       setCheckingUpdate(false);
     }
   }
 
-  /** 触发应用内下载校验并安装最新版本，失败时在顶部错误横幅中提示。 */
+  /** 触发应用内下载校验并安装最新版本，失败时在顶部错误横幅与更新行内同时提示。 */
   async function handleInstallUpdate() {
     setBusyAction("install-update");
     setErrorMsg(null);
+    setUpdateError(null);
     try {
       await installUpdate(state.core.running);
     } catch (err) {
-      setErrorMsg(toErrorMessage(err));
+      const msg = toErrorMessage(err);
+      setUpdateError(msg);
+      setErrorMsg(msg);
     } finally {
       setBusyAction(null);
     }
@@ -469,7 +476,7 @@ export function App() {
     }
   }
 
-  const version = state.version || settings.version || "v0.0.2-alpha.5";
+  const version = state.version || settings.version || "v0.0.2-alpha.6";
 
   return (
     <AppShell
@@ -592,6 +599,7 @@ export function App() {
           core={state.core}
           busyAction={busyAction}
           updateInfo={updateInfo}
+          updateError={updateError}
           checkingUpdate={checkingUpdate}
           onUpdateSettings={handleUpdateSettings}
           onToggleTUN={(enabled) =>

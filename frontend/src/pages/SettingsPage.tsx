@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -45,6 +46,7 @@ interface SettingsPageProps {
   core: CoreStatus;
   busyAction: string | null;
   updateInfo: UpdateInfo | null;
+  updateError: string | null;
   checkingUpdate: boolean;
   onUpdateSettings: (req: UpdateSettingsRequest) => Promise<void>;
   onToggleTUN: (enabled: boolean) => void;
@@ -81,6 +83,7 @@ export function SettingsPage({
   core,
   busyAction,
   updateInfo,
+  updateError,
   checkingUpdate,
   onUpdateSettings,
   onToggleTUN,
@@ -616,7 +619,7 @@ export function SettingsPage({
                 Kite
               </span>
               <span className="font-mono-num">
-                {settings.version || "v0.0.2-alpha.5"}
+                {settings.version || "v0.0.2-alpha.6"}
               </span>
             </div>
 
@@ -647,7 +650,17 @@ export function SettingsPage({
                 </button>
               )}
 
-              {updateInfo && !updateInfo.hasUpdate && (
+              {updateError && !checkingUpdate && (
+                <span
+                  title={updateError}
+                  className="inline-flex max-w-[240px] items-center gap-1 truncate rounded-full bg-rose-500/14 px-2.5 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300"
+                >
+                  <AlertCircle className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{updateError}</span>
+                </span>
+              )}
+
+              {updateInfo && !updateInfo.hasUpdate && !updateError && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/14 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 className="h-3 w-3" />
                   <span>{t("settings.upToDate")}</span>

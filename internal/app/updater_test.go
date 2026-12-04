@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,137 +12,122 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/rayz2099/kite/internal/ipc"
 	"github.com/rayz2099/kite/internal/profile"
 )
 
-func TestSelectReleaseAsset(t *testing.T) {
+func buildAtomFeedXML(baseURL string, tags ...string) string {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
+	b.WriteString(`<feed xmlns="http://www.w3.org/2005/Atom">`)
+	b.WriteString(`<title>Release notes from kite</title>`)
+	for _, tag := range tags {
+		fmt.Fprintf(&b, `<entry><id>tag:github.com,2008:Repository/1/%s</id><updated>2026-12-04T12:00:00Z</updated><link rel="alternate" type="text/html" href="%s/releases/tag/%s"/><title>%s</title><content type="html">Release %s</content></entry>`,
+			tag, baseURL, tag, tag, tag)
+	}
+	b.WriteString(`</feed>`)
+	return b.String()
+}
+
+func TestSelectAssetFromChecksums(t *testing.T) {
 	t.Parallel()
 
-	sampleAssets := []githubAsset{
-		{Name: "kite-0.0.2-alpha.4-darwin-arm64.dmg", BrowserDownloadURL: "https://example.invalid/darwin-arm64.dmg", Size: 1001},
-		{Name: "kite-0.0.2-alpha.4-darwin-amd64.dmg", BrowserDownloadURL: "https://example.invalid/darwin-amd64.dmg", Size: 1002},
-		{Name: "kite-0.0.2-alpha.4-windows-amd64-setup.exe", BrowserDownloadURL: "https://example.invalid/win-amd64.exe", Size: 1003},
-		{Name: "kite-0.0.2-alpha.4-windows-arm64-setup.exe", BrowserDownloadURL: "https://example.invalid/win-arm64.exe", Size: 1004},
-		{Name: "kite_0.0.2-alpha.4_amd64.deb", BrowserDownloadURL: "https://example.invalid/linux-amd64.deb", Size: 1005},
-		{Name: "kite_0.0.2-alpha.4_arm64.deb", BrowserDownloadURL: "https://example.invalid/linux-arm64.deb", Size: 1006},
-		{Name: "SHA256SUMS.txt", BrowserDownloadURL: "https://example.invalid/SHA256SUMS.txt", Size: 512},
-	}
+	sampleSums := strings.Join([]string{
+		"6270eff0831f7916390d88776e6733f4ee439f4dbbd89d2cd07f93fca870b085  kite-v0.0.2-alpha.5-darwin-amd64.dmg",
+		"13f828dbd2266e6c9429ca76d99c4bf3c13adaca73d5b1ae31903f246808cd63  kite-v0.0.2-alpha.5-darwin-arm64.dmg",
+		"386e744ec4db33529ac5f258eac304ab97137dd46a432a56344a2fe2b251a6c5  kite-v0.0.2-alpha.5-windows-amd64-setup.exe",
+		"4dc5681ef1ae3cf8b0aeb722b63329cb418cbb18c0278ba5bec4a716a82d9eaa  kite-v0.0.2-alpha.5-windows-arm64-setup.exe",
+		"c67553c6ce726e3b41fcdb37a7b6c309613bf8f822b76ae9fd78fe1f7bd2b143  kite_0.0.2~alpha.5_amd64.deb",
+		"01606444800451b40b85e9044e9448b1c3e7335ce09ac9a34b9937256cdfd30e  kite_0.0.2~alpha.5_arm64.deb",
+	}, "\n")
 
 	tests := []struct {
-		name        string
-		assets      []githubAsset
-		goos        string
-		goarch      string
-		wantName    string
-		wantURL     string
-		wantSumURL  string
-		wantErr     error
+		name     string
+		sums     string
+		goos     string
+		goarch   string
+		wantName string
+		wantErr  error
 	}{
-		{
-			name:       "darwin arm64",
-			assets:     sampleAssets,
-			goos:       "darwin",
-			goarch:     "arm64",
-			wantName:   "kite-0.0.2-alpha.4-darwin-arm64.dmg",
-			wantURL:    "https://example.invalid/darwin-arm64.dmg",
-			wantSumURL: "https://example.invalid/SHA256SUMS.txt",
-		},
-		{
-			name:       "darwin amd64",
-			assets:     sampleAssets,
-			goos:       "darwin",
-			goarch:     "amd64",
-			wantName:   "kite-0.0.2-alpha.4-darwin-amd64.dmg",
-			wantURL:    "https://example.invalid/darwin-amd64.dmg",
-			wantSumURL: "https://example.invalid/SHA256SUMS.txt",
-		},
-		{
-			name:       "windows amd64",
-			assets:     sampleAssets,
-			goos:       "windows",
-			goarch:     "amd64",
-			wantName:   "kite-0.0.2-alpha.4-windows-amd64-setup.exe",
-			wantURL:    "https://example.invalid/win-amd64.exe",
-			wantSumURL: "https://example.invalid/SHA256SUMS.txt",
-		},
-		{
-			name:       "windows arm64",
-			assets:     sampleAssets,
-			goos:       "windows",
-			goarch:     "arm64",
-			wantName:   "kite-0.0.2-alpha.4-windows-arm64-setup.exe",
-			wantURL:    "https://example.invalid/win-arm64.exe",
-			wantSumURL: "https://example.invalid/SHA256SUMS.txt",
-		},
-		{
-			name:       "linux amd64",
-			assets:     sampleAssets,
-			goos:       "linux",
-			goarch:     "amd64",
-			wantName:   "kite_0.0.2-alpha.4_amd64.deb",
-			wantURL:    "https://example.invalid/linux-amd64.deb",
-			wantSumURL: "https://example.invalid/SHA256SUMS.txt",
-		},
-		{
-			name:       "linux arm64",
-			assets:     sampleAssets,
-			goos:       "linux",
-			goarch:     "arm64",
-			wantName:   "kite_0.0.2-alpha.4_arm64.deb",
-			wantURL:    "https://example.invalid/linux-arm64.deb",
-			wantSumURL: "https://example.invalid/SHA256SUMS.txt",
-		},
-		{
-			name:    "unsupported platform",
-			assets:  sampleAssets,
-			goos:    "freebsd",
-			goarch:  "amd64",
-			wantErr: ErrUnsupportedOS,
-		},
-		{
-			name: "missing platform asset",
-			assets: []githubAsset{
-				{Name: "SHA256SUMS.txt", BrowserDownloadURL: "https://example.invalid/SHA256SUMS.txt"},
-			},
-			goos:    "darwin",
-			goarch:  "arm64",
-			wantErr: ErrReleaseAssetNotFound,
-		},
-		{
-			name: "missing checksum manifest",
-			assets: []githubAsset{
-				{Name: "kite-0.0.2-alpha.4-darwin-arm64.dmg", BrowserDownloadURL: "https://example.invalid/darwin-arm64.dmg"},
-			},
-			goos:    "darwin",
-			goarch:  "arm64",
-			wantErr: ErrChecksumNotFound,
-		},
+		{name: "darwin arm64", sums: sampleSums, goos: "darwin", goarch: "arm64", wantName: "kite-v0.0.2-alpha.5-darwin-arm64.dmg"},
+		{name: "darwin amd64", sums: sampleSums, goos: "darwin", goarch: "amd64", wantName: "kite-v0.0.2-alpha.5-darwin-amd64.dmg"},
+		{name: "windows amd64", sums: sampleSums, goos: "windows", goarch: "amd64", wantName: "kite-v0.0.2-alpha.5-windows-amd64-setup.exe"},
+		{name: "windows arm64", sums: sampleSums, goos: "windows", goarch: "arm64", wantName: "kite-v0.0.2-alpha.5-windows-arm64-setup.exe"},
+		{name: "linux amd64", sums: sampleSums, goos: "linux", goarch: "amd64", wantName: "kite_0.0.2~alpha.5_amd64.deb"},
+		{name: "linux arm64", sums: sampleSums, goos: "linux", goarch: "arm64", wantName: "kite_0.0.2~alpha.5_arm64.deb"},
+		{name: "unsupported platform", sums: sampleSums, goos: "freebsd", goarch: "amd64", wantErr: ErrUnsupportedOS},
+		{name: "missing platform asset", sums: "13f828dbd2266e6c9429ca76d99c4bf3c13adaca73d5b1ae31903f246808cd63  other.dmg\n", goos: "darwin", goarch: "arm64", wantErr: ErrReleaseAssetNotFound},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			gotAsset, gotSumURL, err := selectReleaseAsset(tc.assets, tc.goos, tc.goarch)
+			gotName, err := selectAssetFromChecksums([]byte(tc.sums), tc.goos, tc.goarch)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
-					t.Fatalf("selectReleaseAsset() err = %v, want %v", err, tc.wantErr)
+					t.Fatalf("selectAssetFromChecksums() err = %v, want %v", err, tc.wantErr)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("selectReleaseAsset() unexpected error: %v", err)
+				t.Fatalf("selectAssetFromChecksums() unexpected error: %v", err)
 			}
-			if gotAsset.Name != tc.wantName || gotAsset.BrowserDownloadURL != tc.wantURL {
-				t.Fatalf("selectReleaseAsset() asset = %+v, want name=%q url=%q", gotAsset, tc.wantName, tc.wantURL)
-			}
-			if gotSumURL != tc.wantSumURL {
-				t.Fatalf("selectReleaseAsset() checksumURL = %q, want %q", gotSumURL, tc.wantSumURL)
+			if gotName != tc.wantName {
+				t.Fatalf("selectAssetFromChecksums() = %q, want %q", gotName, tc.wantName)
 			}
 		})
+	}
+}
+
+func TestCheckUpdateAlpha3DetectsAlpha5(t *testing.T) {
+	t.Parallel()
+
+	var gotUA string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+		_, _ = w.Write([]byte(buildAtomFeedXML("https://github.com/rayz2099/kite", "v0.0.2-alpha.5", "v0.0.2-alpha.4", "v0.0.2-alpha.3")))
+	}))
+	t.Cleanup(srv.Close)
+
+	store, err := profile.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	svc, err := NewKiteService(Config{
+		IPCClient:    ipc.NewClient("/tmp/unused-kite-alpha3-alpha5.sock"),
+		Store:        store,
+		Version:      "0.0.2-alpha.3",
+		UpdateAPIURL: srv.URL + "/releases.atom",
+		Desktop:      &fakeDesktopRuntime{},
+	})
+	if err != nil {
+		t.Fatalf("NewKiteService: %v", err)
+	}
+
+	info, err := svc.CheckUpdate(context.Background(), false)
+	if err != nil {
+		t.Fatalf("CheckUpdate: %v", err)
+	}
+	if !info.HasUpdate {
+		t.Fatalf("expected HasUpdate=true for 0.0.2-alpha.3 -> v0.0.2-alpha.5, got %+v", info)
+	}
+	if info.CurrentVersion != "0.0.2-alpha.3" || info.LatestVersion != "0.0.2-alpha.5" {
+		t.Fatalf("unexpected versions in UpdateInfo: %+v", info)
+	}
+	if info.ReleaseURL != "https://github.com/rayz2099/kite/releases/tag/v0.0.2-alpha.5" {
+		t.Fatalf("ReleaseURL = %q", info.ReleaseURL)
+	}
+	if info.ChecksumURL != "https://github.com/rayz2099/kite/releases/download/v0.0.2-alpha.5/SHA256SUMS.txt" {
+		t.Fatalf("ChecksumURL = %q", info.ChecksumURL)
+	}
+	if gotUA != "Kite/0.0.2-alpha.3" {
+		t.Fatalf("User-Agent = %q, want Kite/0.0.2-alpha.3", gotUA)
 	}
 }
 
@@ -226,34 +210,13 @@ func TestKiteServiceInstallUpdate(t *testing.T) {
 		var srv *httptest.Server
 		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/releases":
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode([]map[string]any{
-					{
-						"tag_name":     "v0.0.2-alpha.4",
-						"html_url":     "https://github.com/rayz2099/kite/releases/tag/v0.0.2-alpha.4",
-						"published_at": "2026-12-04T12:00:00Z",
-						"body":         "Auto updater release",
-						"draft":        false,
-						"prerelease":   true,
-						"assets": []map[string]any{
-							{
-								"name":                 assetName,
-								"browser_download_url": srv.URL + "/assets/" + assetName,
-								"size":                 len(installerPayload),
-							},
-							{
-								"name":                 "SHA256SUMS.txt",
-								"browser_download_url": srv.URL + "/assets/SHA256SUMS.txt",
-								"size":                 128,
-							},
-						},
-					},
-				})
-			case "/assets/" + assetName:
+			case "/releases.atom":
+				w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+				_, _ = w.Write([]byte(buildAtomFeedXML(srv.URL, "v0.0.2-alpha.4")))
+			case "/releases/download/v0.0.2-alpha.4/" + githubAssetURLFilename(assetName):
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write(installerPayload)
-			case "/assets/SHA256SUMS.txt":
+			case "/releases/download/v0.0.2-alpha.4/SHA256SUMS.txt":
 				w.WriteHeader(http.StatusOK)
 				_, _ = fmt.Fprintf(w, "%s  %s\n", validHex, assetName)
 			default:
@@ -274,7 +237,7 @@ func TestKiteServiceInstallUpdate(t *testing.T) {
 			IPCClient:        ipc.NewClient("/tmp/unused-kite-install-ok.sock"),
 			Store:            store,
 			Version:          "0.0.2-alpha.3",
-			UpdateAPIURL:     srv.URL + "/releases",
+			UpdateAPIURL:     srv.URL + "/releases.atom",
 			UpdateHTTPClient: srv.Client(),
 			Desktop:          desktop,
 			ApplyUpdateFn: func(_ context.Context, installerPath, _ string) error {
@@ -316,32 +279,13 @@ func TestKiteServiceInstallUpdate(t *testing.T) {
 		var srv *httptest.Server
 		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/releases":
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode([]map[string]any{
-					{
-						"tag_name":   "v0.0.2-alpha.4",
-						"html_url":   "https://github.com/rayz2099/kite/releases/tag/v0.0.2-alpha.4",
-						"draft":      false,
-						"prerelease": true,
-						"assets": []map[string]any{
-							{
-								"name":                 assetName,
-								"browser_download_url": srv.URL + "/assets/" + assetName,
-								"size":                 len(installerPayload),
-							},
-							{
-								"name":                 "SHA256SUMS.txt",
-								"browser_download_url": srv.URL + "/assets/SHA256SUMS.txt",
-								"size":                 128,
-							},
-						},
-					},
-				})
-			case "/assets/" + assetName:
+			case "/releases.atom":
+				w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+				_, _ = w.Write([]byte(buildAtomFeedXML(srv.URL, "v0.0.2-alpha.4")))
+			case "/releases/download/v0.0.2-alpha.4/" + githubAssetURLFilename(assetName):
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write(installerPayload)
-			case "/assets/SHA256SUMS.txt":
+			case "/releases/download/v0.0.2-alpha.4/SHA256SUMS.txt":
 				w.WriteHeader(http.StatusOK)
 				_, _ = fmt.Fprintf(w, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  %s\n", assetName)
 			default:
@@ -361,7 +305,7 @@ func TestKiteServiceInstallUpdate(t *testing.T) {
 			IPCClient:        ipc.NewClient("/tmp/unused-kite-install-bad.sock"),
 			Store:            store,
 			Version:          "0.0.2-alpha.3",
-			UpdateAPIURL:     srv.URL + "/releases",
+			UpdateAPIURL:     srv.URL + "/releases.atom",
 			UpdateHTTPClient: srv.Client(),
 			Desktop:          desktop,
 			ApplyUpdateFn: func(_ context.Context, _, _ string) error {
@@ -388,14 +332,10 @@ func TestKiteServiceInstallUpdate(t *testing.T) {
 	t.Run("no update available returns ErrNoUpdateAvailable", func(t *testing.T) {
 		t.Parallel()
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{
-					"tag_name": "v0.0.2-alpha.4",
-					"draft":    false,
-				},
-			})
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+			_, _ = w.Write([]byte(buildAtomFeedXML(srv.URL, "v0.0.2-alpha.4")))
 		}))
 		t.Cleanup(srv.Close)
 
@@ -423,18 +363,10 @@ func TestKiteServiceInstallUpdate(t *testing.T) {
 func TestAutoCheckUpdateSettingsAndCaching(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode([]map[string]any{
-			{
-				"tag_name":     "v0.0.2-alpha.6",
-				"html_url":     "https://github.com/rayz2099/kite/releases/tag/v0.0.2-alpha.6",
-				"published_at": "2026-12-04T15:00:00Z",
-				"body":         "Scheduled check test",
-				"draft":        false,
-				"prerelease":   true,
-			},
-		})
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+		_, _ = w.Write([]byte(buildAtomFeedXML("https://github.com/rayz2099/kite", "v0.0.2-alpha.6")))
 	}))
 	t.Cleanup(srv.Close)
 

@@ -245,16 +245,26 @@ jobs:
           generate_release_notes: true
           files: release-assets/*
 
-      - name: Retain only latest GitHub Release
+      - name: Retain latest 5 GitHub Releases
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CURRENT_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          keep_count=0
           while IFS= read -r tag; do
-            if [[ -n "${tag}" && "${tag}" != "${CURRENT_TAG}" ]]; then
-              echo "Deleting older release: ${tag}"
-              gh release delete "${tag}" --yes --repo "${GITHUB_REPOSITORY}"
+            if [[ -z "${tag}" ]]; then
+              continue
             fi
+            if [[ "${tag}" == "${CURRENT_TAG}" ]]; then
+              keep_count=$((keep_count + 1))
+              continue
+            fi
+            if (( keep_count < 5 )); then
+              keep_count=$((keep_count + 1))
+              continue
+            fi
+            echo "Deleting older release beyond latest 5: ${tag}"
+            gh release delete "${tag}" --yes --repo "${GITHUB_REPOSITORY}"
           done < <(gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName --jq '.[].tagName')

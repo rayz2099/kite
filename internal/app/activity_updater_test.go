@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -148,29 +147,12 @@ func TestKiteServiceCheckUpdateAndOpenReleaseURL(t *testing.T) {
 
 	ctx := context.Background()
 
-	t.Run("newer release available and draft skipped", func(t *testing.T) {
+	t.Run("newer release available and picks highest semver", func(t *testing.T) {
 		t.Parallel()
 
 		apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{
-					"tag_name":     "v0.3.0-draft",
-					"html_url":     "https://github.com/rayz2099/kite/releases/tag/v0.3.0-draft",
-					"published_at": "",
-					"body":         "Draft release should be skipped",
-					"draft":        true,
-					"prerelease":   true,
-				},
-				{
-					"tag_name":     "v0.0.2-alpha.1",
-					"html_url":     "https://github.com/rayz2099/kite/releases/tag/v0.0.2-alpha.1",
-					"published_at": "2026-12-04T10:00:00Z",
-					"body":         "Alpha pre-release",
-					"draft":        false,
-					"prerelease":   true,
-				},
-			})
+			w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+			_, _ = w.Write([]byte(buildAtomFeedXML("https://github.com/rayz2099/kite", "v0.0.2-alpha.1", "v0.0.1")))
 		}))
 		t.Cleanup(apiSrv.Close)
 
@@ -213,17 +195,12 @@ func TestKiteServiceCheckUpdateAndOpenReleaseURL(t *testing.T) {
 		}
 	})
 
-	t.Run("only draft releases returns HasUpdate=false cleanly", func(t *testing.T) {
+	t.Run("empty atom feed returns HasUpdate=false cleanly", func(t *testing.T) {
 		t.Parallel()
 
 		apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{
-					"tag_name": "v0.0.2-alpha.1",
-					"draft":    true,
-				},
-			})
+			w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+			_, _ = w.Write([]byte(buildAtomFeedXML("https://github.com/rayz2099/kite")))
 		}))
 		t.Cleanup(apiSrv.Close)
 
@@ -295,6 +272,7 @@ func TestIsNewerVersion(t *testing.T) {
 		{name: "stable newer than same prerelease", current: "0.0.2-alpha.1", latest: "0.0.2", want: true},
 		{name: "prerelease not newer than same stable", current: "0.0.2", latest: "0.0.2-alpha.1", want: false},
 		{name: "same prerelease not newer", current: "0.0.2-alpha.1", latest: "0.0.2-alpha.1", want: false},
+		{name: "alpha.5 newer than alpha.3", current: "0.0.2-alpha.3", latest: "v0.0.2-alpha.5", want: true},
 		{name: "alpha.2 newer than alpha.1", current: "0.0.2-alpha.1", latest: "0.0.2-alpha.2", want: true},
 		{name: "alpha.10 newer than alpha.2 numeric", current: "0.0.2-alpha.2", latest: "0.0.2-alpha.10", want: true},
 		{name: "beta.1 newer than alpha.9", current: "0.0.2-alpha.9", latest: "0.0.2-beta.1", want: true},

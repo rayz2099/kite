@@ -7,7 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -26,7 +27,8 @@ import (
 )
 
 const (
-	githubReleasesAPIURL  = "https://api.github.com/repos/rayz2099/kite/releases?per_page=5"
+	// githubReleasesFeedURL 使用 GitHub 站点原生 Atom Feed 拉取发布列表，规避 api.github.com 匿名 60 次/小时 IP 限流（代理出口共享 IP 极易触发 403）。
+	githubReleasesFeedURL = "https://github.com/rayz2099/kite/releases.atom"
 	githubReleasesPageURL = "https://github.com/rayz2099/kite/releases"
 	githubRepoURLPrefix   = "https://github.com/rayz2099/kite/"
 	checksumAssetName     = "SHA256SUMS.txt"
@@ -56,38 +58,52 @@ var (
 	ErrUpdateAssetTooLarge = errors.New("app: update asset exceeds size limit")
 )
 
-type githubAsset struct {
-	Name               string `json:"name"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	Size               int64  `json:"size"`
+type atomLink struct {
+	Rel  string `xml:"rel,attr"`
+	Href string `xml:"href,attr"`
 }
 
-type githubReleasePayload struct {
-	TagName     string        `json:"tag_name"`
-	HTMLURL     string        `json:"html_url"`
-	PublishedAt string        `json:"published_at"`
-	Body        string        `json:"body"`
-	Draft       bool          `json:"draft"`
-	Prerelease  bool          `json:"prerelease"`
-	Assets      []githubAsset `json:"assets"`
+type atomEntry struct {
+	ID      string     `xml:"id"`
+	Title   string     `xml:"title"`
+	Updated string     `xml:"updated"`
+	Links   []atomLink `xml:"link"`
+	Content string     `xml:"content"`
 }
 
-// CheckUpdate 查询 GitHub Releases 最新版本（含预发布版本）并与当前版本号做 SemVer 对比；支持直连或经由本地代理拉取。
+type atomFeed struct {
+	Entries []atomEntry `xml:"entry"`
+}
+
+type releaseRecord struct {
+	tag         string
+	htmlURL     string
+	publishedAt string
+	notes       string
+}
+
+// CheckUpdate 查询 GitHub Releases Atom Feed（含预发布版本）并与当前版本号做 SemVer 对比；支持直连或经由本地代理拉取。
 func (s *KiteService) CheckUpdate(ctx context.Context, useProxy bool) (UpdateInfo, error) {
 	st, err := s.store.State()
 	if err != nil {
 		return UpdateInfo{}, fmt.Errorf("read profile state: %w", err)
 	}
 
+	current := cleanVersion(s.version)
 	proxyURL := s.proxyURLForMode(st, useProxy)
-	payload, err := s.fetcher.FetchWithProxy(ctx, s.updateAPIURL, proxyURL)
+	fetchOpts := subscription.FetchOptions{
+		URL:       s.updateAPIURL,
+		ProxyURL:  proxyURL,
+		UserAgent: "Kite/" + cmp.Or(current, DefaultVersion),
+	}
+	resp, err := s.fetcher.FetchWithOptions(ctx, fetchOpts)
 	if err != nil {
 		var statusErr *subscription.HTTPStatusError
 		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
 			// 仓库尚未发布任何 Release 时按无更新处理，避免向用户误报异常错误。
 			info := UpdateInfo{
-				CurrentVersion: cleanVersion(s.version),
-				LatestVersion:  cleanVersion(s.version),
+				CurrentVersion: current,
+				LatestVersion:  current,
 				HasUpdate:      false,
 				ReleaseURL:     githubReleasesPageURL,
 			}
@@ -97,22 +113,10 @@ func (s *KiteService) CheckUpdate(ctx context.Context, useProxy bool) (UpdateInf
 		return UpdateInfo{}, fmt.Errorf("check update: %w", err)
 	}
 
-	var releases []githubReleasePayload
-	if err := json.Unmarshal(payload, &releases); err != nil {
-		return UpdateInfo{}, fmt.Errorf("decode release metadata: %w", err)
+	rel, found, err := parseLatestAtomRelease(resp.Body)
+	if err != nil {
+		return UpdateInfo{}, fmt.Errorf("decode release feed: %w", err)
 	}
-
-	var rel githubReleasePayload
-	found := false
-	for _, candidate := range releases {
-		if candidate.Draft {
-			continue
-		}
-		rel = candidate
-		found = true
-		break
-	}
-	current := cleanVersion(s.version)
 	if !found {
 		info := UpdateInfo{
 			CurrentVersion: current,
@@ -124,28 +128,134 @@ func (s *KiteService) CheckUpdate(ctx context.Context, useProxy bool) (UpdateInf
 		return info, nil
 	}
 
-	latest := cleanVersion(rel.TagName)
-	releaseURL := cmp.Or(strings.TrimSpace(rel.HTMLURL), githubReleasesPageURL)
+	latest := cleanVersion(rel.tag)
+	releaseURL := cmp.Or(strings.TrimSpace(rel.htmlURL), githubReleasesPageURL)
 
 	info := UpdateInfo{
 		CurrentVersion: current,
 		LatestVersion:  cmp.Or(latest, current),
 		HasUpdate:      isNewerVersion(current, latest),
 		ReleaseURL:     releaseURL,
-		PublishedAt:    strings.TrimSpace(rel.PublishedAt),
-		Notes:          strings.TrimSpace(rel.Body),
+		PublishedAt:    strings.TrimSpace(rel.publishedAt),
+		Notes:          strings.TrimSpace(rel.notes),
 	}
 
-	asset, checksumURL, assetErr := selectReleaseAsset(rel.Assets, runtime.GOOS, runtime.GOARCH)
-	if assetErr == nil {
-		info.AssetName = strings.TrimSpace(asset.Name)
-		info.AssetURL = strings.TrimSpace(asset.BrowserDownloadURL)
-		info.AssetSize = asset.Size
-		info.ChecksumURL = checksumURL
+	if dlBase, ok := releaseDownloadBaseURL(releaseURL, rel.tag); ok {
+		info.ChecksumURL = dlBase + "/" + checksumAssetName
+		if assetName, ok := expectedReleaseAssetName(rel.tag, runtime.GOOS, runtime.GOARCH); ok {
+			info.AssetName = assetName
+			info.AssetURL = dlBase + "/" + githubAssetURLFilename(assetName)
+		}
 	}
 
 	s.setCachedUpdate(info)
 	return info, nil
+}
+
+// parseLatestAtomRelease 解析 GitHub Releases Atom Feed，并在所有有效 SemVer 条目中挑选版本号最高的 Release。
+func parseLatestAtomRelease(payload []byte) (releaseRecord, bool, error) {
+	var feed atomFeed
+	if err := xml.Unmarshal(payload, &feed); err != nil {
+		return releaseRecord{}, false, err
+	}
+
+	var best releaseRecord
+	found := false
+	for _, entry := range feed.Entries {
+		htmlURL := entryAlternateHref(entry.Links)
+		tag := extractReleaseTag(htmlURL, entry.Title)
+		if tag == "" {
+			continue
+		}
+		if _, ok := parseSemver(tag); !ok {
+			continue
+		}
+		if !found || isNewerVersion(best.tag, tag) {
+			best = releaseRecord{
+				tag:         tag,
+				htmlURL:     htmlURL,
+				publishedAt: strings.TrimSpace(entry.Updated),
+				notes:       strings.TrimSpace(entry.Content),
+			}
+			found = true
+		}
+	}
+	return best, found, nil
+}
+
+func entryAlternateHref(links []atomLink) string {
+	for _, link := range links {
+		href := strings.TrimSpace(link.Href)
+		if href == "" {
+			continue
+		}
+		if link.Rel == "" || strings.EqualFold(link.Rel, "alternate") {
+			return href
+		}
+	}
+	return ""
+}
+
+func extractReleaseTag(htmlURL, title string) string {
+	if htmlURL != "" {
+		if parsed, err := url.Parse(htmlURL); err == nil {
+			const marker = "/releases/tag/"
+			if idx := strings.Index(parsed.Path, marker); idx >= 0 {
+				rawTag := strings.Trim(parsed.Path[idx+len(marker):], "/")
+				if decoded, decErr := url.PathUnescape(rawTag); decErr == nil && decoded != "" {
+					return strings.TrimSpace(decoded)
+				}
+				if rawTag != "" {
+					return strings.TrimSpace(rawTag)
+				}
+			}
+		}
+	}
+	return strings.TrimSpace(title)
+}
+
+func releaseDownloadBaseURL(releaseURL, tag string) (string, bool) {
+	const tagMarker = "/releases/tag/"
+	if idx := strings.Index(releaseURL, tagMarker); idx >= 0 {
+		prefix := releaseURL[:idx]
+		cleanTag := strings.TrimSpace(tag)
+		if cleanTag == "" {
+			return "", false
+		}
+		return prefix + "/releases/download/" + path.Clean(cleanTag), true
+	}
+	return "", false
+}
+
+func expectedReleaseAssetName(tag, goos, goarch string) (string, bool) {
+	cleanTag := strings.TrimSpace(tag)
+	if cleanTag == "" {
+		return "", false
+	}
+	ver := cleanVersion(cleanTag)
+	switch goos + "/" + goarch {
+	case "darwin/arm64":
+		return fmt.Sprintf("kite-%s-darwin-arm64.dmg", cleanTag), true
+	case "darwin/amd64":
+		return fmt.Sprintf("kite-%s-darwin-amd64.dmg", cleanTag), true
+	case "windows/amd64":
+		return fmt.Sprintf("kite-%s-windows-amd64-setup.exe", cleanTag), true
+	case "windows/arm64":
+		return fmt.Sprintf("kite-%s-windows-arm64-setup.exe", cleanTag), true
+	case "linux/amd64":
+		debVer := strings.ReplaceAll(ver, "-", "~")
+		return fmt.Sprintf("kite_%s_amd64.deb", debVer), true
+	case "linux/arm64":
+		debVer := strings.ReplaceAll(ver, "-", "~")
+		return fmt.Sprintf("kite_%s_arm64.deb", debVer), true
+	default:
+		return "", false
+	}
+}
+
+// githubAssetURLFilename 将文件名中的波浪号替换为点号，匹配 GitHub Releases 上传 .deb 资产时的文件名规范化规则。
+func githubAssetURLFilename(name string) string {
+	return strings.ReplaceAll(strings.TrimSpace(name), "~", ".")
 }
 
 // StartUpdateScheduler 按持久化间隔在后台定期检查新版本并缓存结果，直至 ctx 取消退出。
@@ -263,22 +373,30 @@ func (s *KiteService) InstallUpdate(ctx context.Context, useProxy bool) error {
 		}
 	}()
 
-	assetBase := filepath.Base(info.AssetName)
-	installerPath := filepath.Join(tmpDir, assetBase)
-
 	dlCtx, cancel := context.WithTimeout(ctx, updateDownloadTimeout)
 	defer cancel()
 
-	if err := downloadToFile(dlCtx, httpClient, info.AssetURL, installerPath, maxUpdateAssetBytes); err != nil {
-		return fmt.Errorf("download update asset: %w", err)
-	}
-
+	// 先拉取 SHA256SUMS.txt，从中解析当前平台精确资产文件名与摘要，再下载并强制校验安装包。
 	sumsContent, err := downloadBytes(dlCtx, httpClient, info.ChecksumURL, maxChecksumBytes)
 	if err != nil {
 		return fmt.Errorf("download checksum manifest: %w", err)
 	}
 
-	if err := verifySHA256(installerPath, info.AssetName, sumsContent); err != nil {
+	assetName, err := selectAssetFromChecksums(sumsContent, runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return err
+	}
+
+	dlBase := strings.TrimSuffix(info.ChecksumURL, "/"+checksumAssetName)
+	assetURL := dlBase + "/" + githubAssetURLFilename(assetName)
+	assetBase := filepath.Base(assetName)
+	installerPath := filepath.Join(tmpDir, assetBase)
+
+	if err := downloadToFile(dlCtx, httpClient, assetURL, installerPath, maxUpdateAssetBytes); err != nil {
+		return fmt.Errorf("download update asset: %w", err)
+	}
+
+	if err := verifySHA256(installerPath, assetName, sumsContent); err != nil {
 		return err
 	}
 
@@ -297,40 +415,40 @@ func (s *KiteService) InstallUpdate(ctx context.Context, useProxy bool) error {
 	return nil
 }
 
-// selectReleaseAsset 按目标系统与架构后缀匹配对应安装包资产，同时提取官方 SHA256SUMS.txt 下载地址。
-func selectReleaseAsset(assets []githubAsset, goos, goarch string) (githubAsset, string, error) {
+// selectAssetFromChecksums 从 SHA256SUMS.txt 清单中按目标系统与架构后缀匹配对应的安装包文件名。
+func selectAssetFromChecksums(sumsContent []byte, goos, goarch string) (string, error) {
 	suffix, ok := releaseAssetSuffix(goos, goarch)
 	if !ok {
-		return githubAsset{}, "", fmt.Errorf("platform %s/%s: %w", goos, goarch, ErrUnsupportedOS)
+		return "", fmt.Errorf("platform %s/%s: %w", goos, goarch, ErrUnsupportedOS)
 	}
 
-	var matched githubAsset
-	foundAsset := false
-	var checksumURL string
-
-	for _, item := range assets {
-		name := strings.TrimSpace(item.Name)
-		dlURL := strings.TrimSpace(item.BrowserDownloadURL)
-		if name == "" || dlURL == "" {
+	scanner := bufio.NewScanner(bytes.NewReader(sumsContent))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if name == checksumAssetName {
-			checksumURL = dlURL
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
 			continue
 		}
-		if !foundAsset && strings.HasSuffix(name, suffix) {
-			matched = item
-			foundAsset = true
+		digest := strings.ToLower(fields[0])
+		if len(digest) != sha256.Size*2 {
+			continue
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			continue
+		}
+		name := strings.TrimPrefix(fields[1], "*")
+		name = strings.TrimPrefix(name, "./")
+		if strings.HasSuffix(name, suffix) {
+			return name, nil
 		}
 	}
-
-	if !foundAsset {
-		return githubAsset{}, "", fmt.Errorf("asset suffix %q: %w", suffix, ErrReleaseAssetNotFound)
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("scan checksum manifest: %w", err)
 	}
-	if checksumURL == "" {
-		return githubAsset{}, "", fmt.Errorf("missing %s: %w", checksumAssetName, ErrChecksumNotFound)
-	}
-	return matched, checksumURL, nil
+	return "", fmt.Errorf("asset suffix %q: %w", suffix, ErrReleaseAssetNotFound)
 }
 
 func releaseAssetSuffix(goos, goarch string) (string, bool) {

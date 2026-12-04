@@ -23,7 +23,7 @@ import (
 
 const (
 	// DefaultVersion 为 Kite 桌面端与内置服务的默认版本号。
-	DefaultVersion = "0.0.2-alpha.5"
+	DefaultVersion = "0.0.2-alpha.6"
 
 	modeRule   = "rule"
 	modeGlobal = "global"
@@ -129,7 +129,7 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 	if isInstalled == nil {
 		isInstalled = helper.IsInstalled
 	}
-	updateAPIURL := cmp.Or(strings.TrimSpace(cfg.UpdateAPIURL), githubReleasesAPIURL)
+	updateAPIURL := cmp.Or(strings.TrimSpace(cfg.UpdateAPIURL), githubReleasesFeedURL)
 	openURLFn := cfg.OpenURLFn
 	if openURLFn == nil {
 		openURLFn = openBrowserURL
