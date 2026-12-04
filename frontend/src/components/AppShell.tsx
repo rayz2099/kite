@@ -60,6 +60,8 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const { t } = useI18n();
+  const isWindows =
+    typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
   const helperReady = core.helperInstalled && core.helperRunning;
   const isTunBusy = busyAction === "tun";
   const isSysProxyBusy = busyAction === "systemProxy";
@@ -95,8 +97,12 @@ export function AppShell({
     <div className="flex h-full w-full overflow-hidden bg-transparent text-[var(--text-primary)]">
       {/* 左侧 Surge macOS 风格毛玻璃侧边栏 */}
       <aside className="glass-sidebar flex w-[200px] shrink-0 flex-col">
-        {/* 顶部预留 macOS 红绿灯安全区并支持窗口拖拽 */}
-        <div className="drag-region h-12 shrink-0" />
+        {/* macOS 顶部预留红绿灯安全区；Windows 无左侧红绿灯，仅保留紧凑拖拽间距 */}
+        {isWindows ? (
+          <div className="drag-region shrink-0 pt-3" />
+        ) : (
+          <div className="drag-region h-12 shrink-0" />
+        )}
 
         {/* 分组导航 */}
         <nav className="no-drag flex-1 px-2.5 pt-1">
@@ -155,7 +161,11 @@ export function AppShell({
 
       {/* 右侧通透主画布与顶部浮动控制胶囊 */}
       <div className="glass-canvas flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="drag-region flex h-12 shrink-0 items-center justify-between px-6 pt-1">
+        <header
+          className={`drag-region flex h-12 shrink-0 items-center justify-between pt-1 ${
+            isWindows ? "pl-6 pr-[152px]" : "px-6"
+          }`}
+        >
           {/* 左侧状态胶囊：服务离线时可直接点击触发安装 */}
           {!helperReady ? (
             <button

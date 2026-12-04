@@ -619,7 +619,7 @@ export function SettingsPage({
                 Kite
               </span>
               <span className="font-mono-num">
-                {settings.version || "v0.0.2-alpha.6"}
+                {settings.version || "v0.0.2-alpha.7"}
               </span>
             </div>
 

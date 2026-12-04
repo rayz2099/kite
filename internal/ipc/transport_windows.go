@@ -7,22 +7,33 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"github.com/tailscale/go-winio"
 )
 
 // DefaultEndpoint 为 Windows 平台 Helper 的标准 Named Pipe 命名端点。
 const DefaultEndpoint = `\\.\pipe\kite-helper`
 
-const windowsPipePrefix = `\\.\pipe\`
+const (
+	windowsPipePrefix = `\\.\pipe\`
+	// windowsPipeSDDL 允许 LocalSystem 与 Administrators 完全控制，并允许已认证本地用户读写以连接特权 Helper。
+	windowsPipeSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)"
+)
 
-// Listen 在 Windows 上监听本地控制端点。
-// 当前 go.mod 未直接引入 github.com/Microsoft/go-winio，因此暂通过标准库 net.Listen("tcp", addr)
-// 承载本机回环通信；若传入 Named Pipe 路径则显式报错，待引入 go-winio 后切换为原生 Named Pipe。
+// Listen 在 Windows 上监听本地控制端点；Named Pipe 路径使用 winio 并附加安全描述符，其它地址使用本机 TCP。
 func Listen(addr string) (net.Listener, error) {
 	if addr == "" {
 		return nil, ErrEmptyEndpoint
 	}
 	if strings.HasPrefix(addr, windowsPipePrefix) {
-		return nil, fmt.Errorf("listen windows named pipe %q requires github.com/Microsoft/go-winio: %w", addr, ErrUnsupportedTransport)
+		pipeCfg := &winio.PipeConfig{
+			SecurityDescriptor: windowsPipeSDDL,
+		}
+		ln, err := winio.ListenPipe(addr, pipeCfg)
+		if err != nil {
+			return nil, fmt.Errorf("listen windows named pipe %q: %w", addr, err)
+		}
+		return ln, nil
 	}
 
 	ln, err := net.Listen("tcp", addr)
@@ -32,13 +43,17 @@ func Listen(addr string) (net.Listener, error) {
 	return ln, nil
 }
 
-// DialContext 在 Windows 上连接本地控制端点，约束与 Listen 一致以避免静默回退。
+// DialContext 在 Windows 上连接本地控制端点，Named Pipe 与 TCP 路径与 Listen 保持一一对应。
 func DialContext(ctx context.Context, addr string) (net.Conn, error) {
 	if addr == "" {
 		return nil, ErrEmptyEndpoint
 	}
 	if strings.HasPrefix(addr, windowsPipePrefix) {
-		return nil, fmt.Errorf("dial windows named pipe %q requires github.com/Microsoft/go-winio: %w", addr, ErrUnsupportedTransport)
+		conn, err := winio.DialPipeContext(ctx, addr)
+		if err != nil {
+			return nil, fmt.Errorf("dial windows named pipe %q: %w", addr, err)
+		}
+		return conn, nil
 	}
 
 	var dialer net.Dialer

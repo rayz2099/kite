@@ -67,7 +67,7 @@ const INITIAL_SETTINGS: Settings = {
   logLevel: "error",
   logDir: "",
   helperLogPath: "",
-  version: "v0.0.2-alpha.6",
+  version: "v0.0.2-alpha.7",
   autoCheckUpdate: true,
   updateIntervalHours: 6,
 };
@@ -92,7 +92,7 @@ export function App() {
   const { setLocalePref, t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>("activity");
   const [state, setState] = useState<AppState>({
-    version: "v0.0.2-alpha.6",
+    version: "v0.0.2-alpha.7",
     helperVersion: "",
     helperNeedsUpdate: false,
     systemProxyEnabled: false,
@@ -476,7 +476,7 @@ export function App() {
     }
   }
 
-  const version = state.version || settings.version || "v0.0.2-alpha.6";
+  const version = state.version || settings.version || "v0.0.2-alpha.7";
 
   return (
     <AppShell

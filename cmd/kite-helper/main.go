@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/rayz2099/kite/internal/core"
 	"github.com/rayz2099/kite/internal/helper"
@@ -16,7 +14,7 @@ import (
 	"github.com/rayz2099/kite/internal/logging"
 )
 
-const defaultHelperVersion = "0.0.2-alpha.6"
+const defaultHelperVersion = "0.0.2-alpha.7"
 
 // coreAdapter 将 core.Manager 适配为 helper.CoreController，使 helper 与 sing-box 构建标签完全隔离。
 type coreAdapter struct {
@@ -222,13 +220,10 @@ func run(args []string) error {
 	mgr := core.New(logger)
 	adapter := &coreAdapter{mgr: mgr}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	cfg := helper.Config{
 		SocketAddr: *socketAddr,
 		Version:    *version,
 	}
 	logger.Info("starting kite-helper", slog.String("socket", cfg.SocketAddr), slog.String("version", cfg.Version))
-	return helper.Run(ctx, cfg, adapter, logger)
+	return runHelperProcess(cfg, adapter, logger)
 }

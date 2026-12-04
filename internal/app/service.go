@@ -23,13 +23,13 @@ import (
 
 const (
 	// DefaultVersion 为 Kite 桌面端与内置服务的默认版本号。
-	DefaultVersion = "0.0.2-alpha.6"
+	DefaultVersion = "0.0.2-alpha.7"
 
 	modeRule   = "rule"
 	modeGlobal = "global"
 	modeDirect = "direct"
 
-	helperReadyTimeout = 3 * time.Second
+	helperReadyTimeout = 5 * time.Second
 	helperPollInterval = 200 * time.Millisecond
 )
 
@@ -413,6 +413,7 @@ func (s *KiteService) URLTestOutbound(ctx context.Context, outbound string) (uin
 func (s *KiteService) InstallHelper(ctx context.Context) error {
 	binPath, err := s.resolveHelperBinary()
 	if err != nil {
+		s.logger.ErrorContext(ctx, "resolve helper binary failed", slog.Any("err", err))
 		return err
 	}
 
@@ -420,10 +421,13 @@ func (s *KiteService) InstallHelper(ctx context.Context) error {
 	wasRunning := statusErr == nil && prevStatus.Running
 
 	if err := s.installFn(ctx, binPath); err != nil {
+		s.logger.ErrorContext(ctx, "install helper failed", slog.String("binary", binPath), slog.Any("err", err))
 		return fmt.Errorf("install helper: %w", err)
 	}
 
-	if err := s.waitForHelperReady(ctx, helperReadyTimeout, helperPollInterval); err == nil && wasRunning {
+	if err := s.waitForHelperReady(ctx, helperReadyTimeout, helperPollInterval); err != nil {
+		s.logger.ErrorContext(ctx, "helper did not become ready after install", slog.Any("err", err))
+	} else if wasRunning {
 		if st, stErr := s.store.State(); stErr == nil && st.ActiveProfileID != "" {
 			if _, startErr := s.StartCore(ctx); startErr != nil {
 				s.logger.WarnContext(ctx, "restore core after helper install", slog.Any("err", startErr))

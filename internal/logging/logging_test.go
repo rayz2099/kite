@@ -148,4 +148,12 @@ func TestDefaultLogPaths(t *testing.T) {
 	if !strings.HasSuffix(darwinGUI, filepath.Join("Library", "Logs", "Kite", "kite.log")) {
 		t.Fatalf("darwin gui path = %q, expected Library/Logs/Kite/kite.log suffix", darwinGUI)
 	}
+
+	winHelper, err := defaultLogPath("windows", true)
+	if err != nil {
+		t.Fatalf("defaultLogPath(windows, helper) unexpected error: %v", err)
+	}
+	if !strings.HasSuffix(winHelper, filepath.Join("Kite", "logs", "kite-helper.log")) {
+		t.Fatalf("windows helper path = %q, expected Kite/logs/kite-helper.log suffix", winHelper)
+	}
 }

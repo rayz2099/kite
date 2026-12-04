@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -231,6 +232,7 @@ func (s *KiteService) SetSystemProxyEnabled(ctx context.Context, enabled bool) (
 // UninstallHelper 触发系统级特权 Helper 卸载流程，并刷新当前运行态。
 func (s *KiteService) UninstallHelper(ctx context.Context) error {
 	if err := s.uninstallFn(ctx); err != nil {
+		s.logger.ErrorContext(ctx, "uninstall helper failed", slog.Any("err", err))
 		return fmt.Errorf("uninstall helper: %w", err)
 	}
 

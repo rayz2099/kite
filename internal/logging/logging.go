@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -172,6 +173,11 @@ func defaultLogPath(goos string, isHelper bool) (string, error) {
 		}
 		return filepath.Join(homeDir, "Library", "Logs", "Kite", fileName), nil
 	case "windows":
+		if isHelper {
+			// LocalSystem 服务的 UserCacheDir 指向 systemprofile，统一落盘到 %ProgramData%\Kite\logs 以便普通用户 GUI 读取。
+			programData := cmp.Or(strings.TrimSpace(os.Getenv("ProgramData")), `C:\ProgramData`)
+			return filepath.Join(programData, "Kite", "logs", fileName), nil
+		}
 		cacheDir, err := os.UserCacheDir()
 		if err != nil {
 			return "", fmt.Errorf("resolve local app data dir: %w", err)
@@ -255,6 +261,7 @@ func OpenDir(ctx context.Context, dir string) error {
 		cmd = exec.CommandContext(ctx, "open", trimmed)
 	case "windows":
 		cmd = exec.CommandContext(ctx, "explorer", trimmed)
+		hideWindow(cmd)
 	default:
 		return fmt.Errorf("open log dir on %s: %w", runtime.GOOS, ErrUnsupportedPlatform)
 	}

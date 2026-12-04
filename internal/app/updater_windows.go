@@ -22,6 +22,7 @@ func applyDownloadedUpdate(ctx context.Context, installerPath, _ string) error {
 
 	cmd := exec.Command(installerPath, "/S")
 	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
 		CreationFlags: winDetachedProcess | winCreateNewProcessGroup,
 	}
 	if err := cmd.Start(); err != nil {

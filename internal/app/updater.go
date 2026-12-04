@@ -668,6 +668,7 @@ func openBrowserURL(ctx context.Context, rawURL string) error {
 		cmd = exec.CommandContext(ctx, "xdg-open", rawURL)
 	case "windows":
 		cmd = exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", rawURL)
+		hideWindow(cmd)
 	default:
 		return ErrUnsupportedOS
 	}

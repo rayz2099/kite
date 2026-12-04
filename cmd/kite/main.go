@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,7 +24,7 @@ import (
 
 const (
 	appName      = "Kite"
-	appVersion   = "0.0.2-alpha.6"
+	appVersion   = "0.0.2-alpha.7"
 	windowWidth  = 1040
 	windowHeight = 720
 	minWidth     = 820
@@ -148,20 +149,7 @@ func run(args []string) error {
 	}
 
 	mygo.App.WhenReady(func() {
-		winOpts := mygo.WindowOptions{
-			Title:                appName,
-			URL:                  "/",
-			Width:                windowWidth,
-			Height:               windowHeight,
-			MinWidth:             minWidth,
-			MinHeight:            minHeight,
-			StateKey:             "main",
-			Vibrancy:             mygo.VibrancyGlass,
-			Transparent:          true,
-			TitleBarStyle:        mygo.TitleBarHiddenInset,
-			TitleBarHeight:       48,
-			TrafficLightPosition: &mygo.Point{X: 16, Y: 18},
-		}
+		winOpts := buildMainWindowOptions()
 		mainWin = mygo.NewWindow(winOpts)
 		mainWin.OnClose(func(e *mygo.CloseEvent) {
 			if !quitting.Load() {
@@ -224,6 +212,30 @@ func run(args []string) error {
 		return fmt.Errorf("run desktop app: %w", err)
 	}
 	return nil
+}
+
+func buildMainWindowOptions() mygo.WindowOptions {
+	opts := mygo.WindowOptions{
+		Title:          appName,
+		URL:            "/",
+		Width:          windowWidth,
+		Height:         windowHeight,
+		MinWidth:       minWidth,
+		MinHeight:      minHeight,
+		StateKey:       "main",
+		Vibrancy:       mygo.VibrancyGlass,
+		Transparent:    true,
+		TitleBarStyle:  mygo.TitleBarHiddenInset,
+		TitleBarHeight: 48,
+	}
+	if runtime.GOOS == "windows" {
+		// Windows 11 下 DWM Mica 材质比 Acrylic+Transparent 更稳定，可避免 WebView2 重绘闪烁。
+		opts.Vibrancy = mygo.VibrancyMica
+		opts.Transparent = false
+	} else {
+		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 18}
+	}
+	return opts
 }
 
 func resolveDataDir(explicit string) (string, error) {
