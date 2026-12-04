@@ -12,7 +12,11 @@
   "buildCommand": "pnpm --dir frontend build",
   "frontendDist": "frontend/dist",
   "bindings": "frontend/src/mygo.ts",
-  "resources": [
-    "build/kite-helper"
-  ]
+  "linux": {
+    "comment": "Desktop proxy client powered by sing-box",
+    "categories": [
+      "Network"
+    ],
+    "command": "kite"
+  }
 }

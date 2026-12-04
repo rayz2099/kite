@@ -2,6 +2,13 @@
 .mygo/
 build/
 dist/
+dist-mygo/
+resources/darwin/
+resources/darwin-*/
+resources/linux/
+resources/linux-*/
+resources/windows/
+resources/windows-*/
 *.exe
 *.dmg
 *.app

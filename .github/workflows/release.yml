@@ -62,7 +62,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    name: Build Installer (${{ matrix.goos }}/${{ matrix.goarch }})
     needs: frontend
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -72,33 +72,21 @@ jobs:
           - goos: darwin
             goarch: arm64
             runner: macos-15
-            archive: tar.gz
-            use_mygo: true
           - goos: darwin
             goarch: amd64
             runner: macos-15
-            archive: tar.gz
-            use_mygo: true
           - goos: windows
             goarch: amd64
             runner: ubuntu-latest
-            archive: zip
-            use_mygo: false
           - goos: windows
             goarch: arm64
             runner: ubuntu-latest
-            archive: zip
-            use_mygo: false
           - goos: linux
             goarch: amd64
             runner: ubuntu-latest
-            archive: tar.gz
-            use_mygo: false
           - goos: linux
             goarch: arm64
             runner: ubuntu-latest
-            archive: tar.gz
-            use_mygo: false
 
     steps:
       - name: Checkout repository
@@ -118,7 +106,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build binaries
+      - name: Install NSIS (Windows installer packager)
+        if: ${{ matrix.goos == 'windows' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis
+
+      - name: Build kite-helper and stage platform resource
         shell: bash
         env:
           GOOS: ${{ matrix.goos }}
@@ -127,68 +121,89 @@ jobs:
         run: |
           set -euo pipefail
           EXT=""
-          GUI_LDFLAGS="-s -w"
           if [[ "${GOOS}" == "windows" ]]; then
             EXT=".exe"
-            GUI_LDFLAGS="-s -w -H=windowsgui"
           fi
 
-          mkdir -p build stage release-assets
+          mkdir -p build "resources/${GOOS}-${GOARCH}" release-assets
 
           GOEXPERIMENT=nojsonv2 go build \
             -trimpath \
             -ldflags="-s -w ${SINGBOX_LDFLAGS}" \
             -tags "${SINGBOX_TAGS}" \
-            -o "stage/kite-helper${EXT}" \
+            -o "build/kite-helper${EXT}" \
             ./cmd/kite-helper
 
-          go build \
-            -trimpath \
-            -ldflags="${GUI_LDFLAGS}" \
-            -o "stage/kite${EXT}" \
-            ./cmd/kite
+          cp "build/kite-helper${EXT}" "resources/${GOOS}-${GOARCH}/kite-helper${EXT}"
 
-          # Place helper at mygo.json resources path for macOS bundle packaging.
-          cp "stage/kite-helper${EXT}" "build/kite-helper${EXT}"
-
-      - name: Package macOS app and DMG via mygo
-        if: ${{ matrix.use_mygo }}
+      - name: Sync mygo.json version with release version
         shell: bash
         env:
           VERSION: ${{ needs.frontend.outputs.version }}
-          GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
-          go tool mygo build \
-            -platform "darwin/${GOARCH}" \
-            -skip-build-command \
-            -sign - \
+          APP_VERSION="${VERSION#v}"
+          jq --arg v "${APP_VERSION}" '.version = $v' mygo.json > mygo.json.tmp
+          mv mygo.json.tmp mygo.json
+
+      - name: Package native installer via mygo
+        shell: bash
+        env:
+          VERSION: ${{ needs.frontend.outputs.version }}
+          TARGET_GOOS: ${{ matrix.goos }}
+          TARGET_GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          ARGS=(
+            -platform "${TARGET_GOOS}/${TARGET_GOARCH}"
+            -skip-build-command
             -o dist-mygo
+          )
+          if [[ "${TARGET_GOOS}" == "darwin" ]]; then
+            ARGS+=(-sign -)
+          fi
+
+          go tool mygo build "${ARGS[@]}"
+
+          OUT_DIR="dist-mygo/${TARGET_GOOS}-${TARGET_GOARCH}"
+          ls -la "${OUT_DIR}"
 
           shopt -s nullglob
-          dmgs=(dist-mygo/*.dmg)
-          if (( ${#dmgs[@]} > 0 )); then
-            cp "${dmgs[0]}" "release-assets/kite-${VERSION}-darwin-${GOARCH}.dmg"
-          fi
+          case "${TARGET_GOOS}" in
+            darwin)
+              files=("${OUT_DIR}"/*.dmg)
+              if (( ${#files[@]} == 0 )); then
+                echo "Expected .dmg installer in ${OUT_DIR}, found none" >&2
+                exit 1
+              fi
+              cp "${files[0]}" "release-assets/kite-${VERSION}-darwin-${TARGET_GOARCH}.dmg"
+              ;;
+            windows)
+              files=("${OUT_DIR}"/*-setup-*.exe)
+              if (( ${#files[@]} == 0 )); then
+                echo "Expected NSIS setup .exe installer in ${OUT_DIR}, found none" >&2
+                exit 1
+              fi
+              cp "${files[0]}" "release-assets/kite-${VERSION}-windows-${TARGET_GOARCH}-setup.exe"
+              ;;
+            linux)
+              files=("${OUT_DIR}"/*.deb)
+              if (( ${#files[@]} == 0 )); then
+                echo "Expected .deb installer in ${OUT_DIR}, found none" >&2
+                exit 1
+              fi
+              cp "${files[0]}" "release-assets/$(basename "${files[0]}")"
+              ;;
+            *)
+              echo "Unsupported GOOS: ${TARGET_GOOS}" >&2
+              exit 1
+              ;;
+          esac
 
-      - name: Package release archive
-        shell: bash
-        env:
-          VERSION: ${{ needs.frontend.outputs.version }}
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          ARCHIVE: ${{ matrix.archive }}
-        run: |
-          set -euo pipefail
-          BASE="kite-${VERSION}-${GOOS}-${GOARCH}"
-          if [[ "${ARCHIVE}" == "zip" ]]; then
-            (cd stage && zip -r "../release-assets/${BASE}.zip" .)
-          else
-            tar -C stage -czf "release-assets/${BASE}.tar.gz" .
-          fi
           ls -lh release-assets/
 
-      - name: Upload target artifacts
+      - name: Upload target installer
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -202,7 +217,7 @@ jobs:
       - build
     runs-on: ubuntu-latest
     steps:
-      - name: Download all release artifacts
+      - name: Download all release installers
         uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -229,3 +244,17 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: release-assets/*
+
+      - name: Retain only latest GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            if [[ -n "${tag}" && "${tag}" != "${CURRENT_TAG}" ]]; then
+              echo "Deleting older release: ${tag}"
+              gh release delete "${tag}" --yes --repo "${GITHUB_REPOSITORY}"
+            fi
+          done < <(gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName --jq '.[].tagName')

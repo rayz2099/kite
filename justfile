@@ -10,8 +10,15 @@ vet:
     GOEXPERIMENT=nojsonv2 go vet -tags '{{singbox_tags}}' ./cmd/kite-helper ./internal/core/...
 
 build-helper:
-    mkdir -p build
-    GOEXPERIMENT=nojsonv2 go build -ldflags='{{singbox_ldflags}}' -tags '{{singbox_tags}}' -o build/kite-helper ./cmd/kite-helper
+    #!/usr/bin/env bash
+    set -euo pipefail
+    goos="$(go env GOOS)"
+    goarch="$(go env GOARCH)"
+    ext=""
+    if [[ "${goos}" == "windows" ]]; then ext=".exe"; fi
+    mkdir -p build "resources/${goos}-${goarch}"
+    GOEXPERIMENT=nojsonv2 go build -ldflags='{{singbox_ldflags}}' -tags '{{singbox_tags}}' -o "build/kite-helper${ext}" ./cmd/kite-helper
+    cp "build/kite-helper${ext}" "resources/${goos}-${goarch}/kite-helper${ext}"
 
 build-gui:
     pnpm --dir frontend build
