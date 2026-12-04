@@ -23,7 +23,7 @@ import (
 
 const (
 	appName      = "Kite"
-	appVersion   = "0.0.2-alpha.1"
+	appVersion   = "0.0.2-alpha.2"
 	windowWidth  = 1040
 	windowHeight = 720
 	minWidth     = 820

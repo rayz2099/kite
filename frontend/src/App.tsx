@@ -63,7 +63,7 @@ const INITIAL_SETTINGS: Settings = {
   logLevel: "info",
   logDir: "",
   helperLogPath: "",
-  version: "v0.0.2-alpha.1",
+  version: "v0.0.2-alpha.2",
 };
 
 function toErrorMessage(err: unknown): string {
@@ -86,7 +86,7 @@ export function App() {
   const { setLocalePref, t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>("activity");
   const [state, setState] = useState<AppState>({
-    version: "v0.0.2-alpha.1",
+    version: "v0.0.2-alpha.2",
     systemProxyEnabled: false,
     core: INITIAL_CORE,
     groups: [],
@@ -428,7 +428,7 @@ export function App() {
     }
   }
 
-  const version = state.version || settings.version || "v0.0.2-alpha.1";
+  const version = state.version || settings.version || "v0.0.2-alpha.2";
 
   return (
     <AppShell

@@ -21,7 +21,7 @@ import (
 
 const (
 	// DefaultVersion 为 Kite 桌面端与内置服务的默认版本号。
-	DefaultVersion = "0.0.2-alpha.1"
+	DefaultVersion = "0.0.2-alpha.2"
 
 	modeRule   = "rule"
 	modeGlobal = "global"
