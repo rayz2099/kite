@@ -24,12 +24,13 @@ import (
 
 const (
 	appName      = "Kite"
-	appVersion   = "0.0.3"
 	windowWidth  = 1040
 	windowHeight = 720
 	minWidth     = 820
 	minHeight    = 560
 )
+
+var appVersion = "0.0.5"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -45,6 +46,14 @@ func run(args []string) error {
 	helperBin := fs.String("helper-bin", "", "explicit path to kite-helper binary")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("parse flags: %w", err)
+	}
+
+	// 必须先设置应用名称再请求单实例锁（锁路径按 App Name + Bundle ID 派生），
+	// 避免多开产生重复托盘图标、并发写 state.json 与自动更新检查竞争。
+	mygo.App.SetName(appName)
+	mygo.App.SetVersion(appVersion)
+	if !mygo.App.RequestSingleInstanceLock() {
+		return nil
 	}
 
 	resolvedDir, err := resolveDataDir(*dataDir)
@@ -128,8 +137,6 @@ func run(args []string) error {
 	mygo.SetFrontend(distFS)
 	mygo.BindAs("KiteService", svc)
 
-	mygo.App.SetName(appName)
-	mygo.App.SetVersion(appVersion)
 	// 在启动主事件循环前应用持久化主题，避免首屏窗口出现明暗闪烁。
 	mygo.Theme.SetSource(app.ToThemeSource(initialState.Theme))
 
@@ -200,6 +207,10 @@ func run(args []string) error {
 		if !hasVisibleWindows {
 			showMainWindow()
 		}
+	})
+
+	mygo.App.OnSecondInstance(func(_ []string, _ string) {
+		showMainWindow()
 	})
 
 	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
