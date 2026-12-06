@@ -112,6 +112,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y nsis
 
+      - name: Install nFPM (Linux RPM packager)
+        if: ${{ matrix.goos == 'linux' }}
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.1
+          echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
+
       - name: Build kite-helper and stage platform resource
         shell: bash
         env:
@@ -193,7 +199,62 @@ jobs:
                 echo "Expected .deb installer in ${OUT_DIR}, found none" >&2
                 exit 1
               fi
-              cp "${files[0]}" "release-assets/$(basename "${files[0]}")"
+              DEB_SRC="${files[0]}"
+              DEB_OUT="release-assets/kite-${VERSION}-linux-${TARGET_GOARCH}.deb"
+              RPM_OUT="release-assets/kite-${VERSION}-linux-${TARGET_GOARCH}.rpm"
+              cp "${DEB_SRC}" "${DEB_OUT}"
+
+              DEB_ROOT="dist-rpm-root"
+              rm -rf "${DEB_ROOT}"
+              mkdir -p "${DEB_ROOT}"
+              dpkg-deb -x "${DEB_SRC}" "${DEB_ROOT}"
+
+              for required in \
+                "${DEB_ROOT}/opt/kite/kite" \
+                "${DEB_ROOT}/opt/kite/kite-helper" \
+                "${DEB_ROOT}/usr/bin/kite" \
+                "${DEB_ROOT}/usr/share/applications/kite.desktop" \
+                "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/kite.png"; do
+                if [[ ! -e "${required}" && ! -L "${required}" ]]; then
+                  echo "Expected extracted file ${required} from ${DEB_SRC}, found none" >&2
+                  find "${DEB_ROOT}" -ls >&2
+                  exit 1
+                fi
+              done
+
+              {
+                printf 'name: "kite"\n'
+                printf 'arch: "%s"\n' "${TARGET_GOARCH}"
+                printf 'platform: "linux"\n'
+                printf 'version: "%s"\n' "${VERSION}"
+                printf 'section: "net"\n'
+                printf 'priority: "optional"\n'
+                printf 'maintainer: "Kite <rayz2099@users.noreply.github.com>"\n'
+                printf 'description: "Desktop proxy client powered by sing-box"\n'
+                printf 'homepage: "https://github.com/rayz2099/kite"\n'
+                printf 'license: "MIT"\n'
+                printf 'contents:\n'
+
+                while IFS= read -r link_path; do
+                  rel="${link_path#${DEB_ROOT}}"
+                  target="$(readlink "${link_path}")"
+                  printf '  - src: "%s"\n' "${target}"
+                  printf '    dst: "%s"\n' "${rel}"
+                  printf '    type: symlink\n'
+                done < <(find "${DEB_ROOT}" -type l | sort)
+
+                while IFS= read -r file_path; do
+                  rel="${file_path#${DEB_ROOT}}"
+                  mode="$(stat -c '%a' "${file_path}")"
+                  printf '  - src: "%s"\n' "${file_path}"
+                  printf '    dst: "%s"\n' "${rel}"
+                  printf '    file_info:\n'
+                  printf '      mode: 0o%s\n' "${mode}"
+                done < <(find "${DEB_ROOT}" -type f | sort)
+              } > nfpm.yaml
+
+              cat nfpm.yaml
+              nfpm package --config nfpm.yaml --packager rpm --target "${RPM_OUT}"
               ;;
             *)
               echo "Unsupported GOOS: ${TARGET_GOOS}" >&2

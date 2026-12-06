@@ -35,7 +35,7 @@ func buildAtomFeedXML(baseURL string, tags ...string) string {
 func TestSelectAssetFromChecksums(t *testing.T) {
 	t.Parallel()
 
-	sampleSums := strings.Join([]string{
+	legacySums := strings.Join([]string{
 		"6270eff0831f7916390d88776e6733f4ee439f4dbbd89d2cd07f93fca870b085  kite-v0.0.2-alpha.5-darwin-amd64.dmg",
 		"13f828dbd2266e6c9429ca76d99c4bf3c13adaca73d5b1ae31903f246808cd63  kite-v0.0.2-alpha.5-darwin-arm64.dmg",
 		"386e744ec4db33529ac5f258eac304ab97137dd46a432a56344a2fe2b251a6c5  kite-v0.0.2-alpha.5-windows-amd64-setup.exe",
@@ -44,21 +44,37 @@ func TestSelectAssetFromChecksums(t *testing.T) {
 		"01606444800451b40b85e9044e9448b1c3e7335ce09ac9a34b9937256cdfd30e  kite_0.0.2~alpha.5_arm64.deb",
 	}, "\n")
 
+	v003Sums := strings.Join([]string{
+		"6270eff0831f7916390d88776e6733f4ee439f4dbbd89d2cd07f93fca870b085  kite-v0.0.3-darwin-amd64.dmg",
+		"13f828dbd2266e6c9429ca76d99c4bf3c13adaca73d5b1ae31903f246808cd63  kite-v0.0.3-darwin-arm64.dmg",
+		"386e744ec4db33529ac5f258eac304ab97137dd46a432a56344a2fe2b251a6c5  kite-v0.0.3-windows-amd64-setup.exe",
+		"4dc5681ef1ae3cf8b0aeb722b63329cb418cbb18c0278ba5bec4a716a82d9eaa  kite-v0.0.3-windows-arm64-setup.exe",
+		"c67553c6ce726e3b41fcdb37a7b6c309613bf8f822b76ae9fd78fe1f7bd2b143  kite-v0.0.3-linux-amd64.deb",
+		"a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0  kite-v0.0.3-linux-amd64.rpm",
+		"01606444800451b40b85e9044e9448b1c3e7335ce09ac9a34b9937256cdfd30e  kite-v0.0.3-linux-arm64.deb",
+		"f0e1d2c3b4a5968778695a4b3c2d1e0f0123456789abcdef0123456789abcdef  kite-v0.0.3-linux-arm64.rpm",
+	}, "\n")
+
 	tests := []struct {
 		name     string
 		sums     string
 		goos     string
 		goarch   string
+		pkgFmt   string
 		wantName string
 		wantErr  error
 	}{
-		{name: "darwin arm64", sums: sampleSums, goos: "darwin", goarch: "arm64", wantName: "kite-v0.0.2-alpha.5-darwin-arm64.dmg"},
-		{name: "darwin amd64", sums: sampleSums, goos: "darwin", goarch: "amd64", wantName: "kite-v0.0.2-alpha.5-darwin-amd64.dmg"},
-		{name: "windows amd64", sums: sampleSums, goos: "windows", goarch: "amd64", wantName: "kite-v0.0.2-alpha.5-windows-amd64-setup.exe"},
-		{name: "windows arm64", sums: sampleSums, goos: "windows", goarch: "arm64", wantName: "kite-v0.0.2-alpha.5-windows-arm64-setup.exe"},
-		{name: "linux amd64", sums: sampleSums, goos: "linux", goarch: "amd64", wantName: "kite_0.0.2~alpha.5_amd64.deb"},
-		{name: "linux arm64", sums: sampleSums, goos: "linux", goarch: "arm64", wantName: "kite_0.0.2~alpha.5_arm64.deb"},
-		{name: "unsupported platform", sums: sampleSums, goos: "freebsd", goarch: "amd64", wantErr: ErrUnsupportedOS},
+		{name: "darwin arm64", sums: legacySums, goos: "darwin", goarch: "arm64", wantName: "kite-v0.0.2-alpha.5-darwin-arm64.dmg"},
+		{name: "darwin amd64", sums: legacySums, goos: "darwin", goarch: "amd64", wantName: "kite-v0.0.2-alpha.5-darwin-amd64.dmg"},
+		{name: "windows amd64", sums: legacySums, goos: "windows", goarch: "amd64", wantName: "kite-v0.0.2-alpha.5-windows-amd64-setup.exe"},
+		{name: "windows arm64", sums: legacySums, goos: "windows", goarch: "arm64", wantName: "kite-v0.0.2-alpha.5-windows-arm64-setup.exe"},
+		{name: "legacy linux amd64 deb", sums: legacySums, goos: "linux", goarch: "amd64", pkgFmt: "deb", wantName: "kite_0.0.2~alpha.5_amd64.deb"},
+		{name: "legacy linux arm64 deb", sums: legacySums, goos: "linux", goarch: "arm64", pkgFmt: "deb", wantName: "kite_0.0.2~alpha.5_arm64.deb"},
+		{name: "v0.0.3 linux amd64 deb", sums: v003Sums, goos: "linux", goarch: "amd64", pkgFmt: "deb", wantName: "kite-v0.0.3-linux-amd64.deb"},
+		{name: "v0.0.3 linux amd64 rpm", sums: v003Sums, goos: "linux", goarch: "amd64", pkgFmt: "rpm", wantName: "kite-v0.0.3-linux-amd64.rpm"},
+		{name: "v0.0.3 linux arm64 deb", sums: v003Sums, goos: "linux", goarch: "arm64", pkgFmt: "deb", wantName: "kite-v0.0.3-linux-arm64.deb"},
+		{name: "v0.0.3 linux arm64 rpm", sums: v003Sums, goos: "linux", goarch: "arm64", pkgFmt: "rpm", wantName: "kite-v0.0.3-linux-arm64.rpm"},
+		{name: "unsupported platform", sums: legacySums, goos: "freebsd", goarch: "amd64", wantErr: ErrUnsupportedOS},
 		{name: "missing platform asset", sums: "13f828dbd2266e6c9429ca76d99c4bf3c13adaca73d5b1ae31903f246808cd63  other.dmg\n", goos: "darwin", goarch: "arm64", wantErr: ErrReleaseAssetNotFound},
 	}
 
@@ -66,7 +82,7 @@ func TestSelectAssetFromChecksums(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			gotName, err := selectAssetFromChecksums([]byte(tc.sums), tc.goos, tc.goarch)
+			gotName, err := selectAssetFromChecksums([]byte(tc.sums), tc.goos, tc.goarch, tc.pkgFmt)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("selectAssetFromChecksums() err = %v, want %v", err, tc.wantErr)
@@ -78,6 +94,112 @@ func TestSelectAssetFromChecksums(t *testing.T) {
 			}
 			if gotName != tc.wantName {
 				t.Fatalf("selectAssetFromChecksums() = %q, want %q", gotName, tc.wantName)
+			}
+		})
+	}
+}
+
+func TestDetectLinuxPackageFormat(t *testing.T) {
+	t.Parallel()
+
+	errNotFound := errors.New("not found")
+	tests := []struct {
+		name  string
+		bins  map[string]bool
+		want  string
+	}{
+		{name: "rpm only (fedora)", bins: map[string]bool{"rpm": true}, want: "rpm"},
+		{name: "dpkg only (ubuntu/debian)", bins: map[string]bool{"dpkg": true}, want: "deb"},
+		{name: "both dpkg and rpm prefers deb", bins: map[string]bool{"dpkg": true, "rpm": true}, want: "deb"},
+		{name: "neither defaults to deb", bins: map[string]bool{}, want: "deb"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := detectLinuxPackageFormat(func(file string) (string, error) {
+				if tc.bins[file] {
+					return "/usr/bin/" + file, nil
+				}
+				return "", errNotFound
+			})
+			if got != tc.want {
+				t.Fatalf("detectLinuxPackageFormat() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMatchAssetNameAndExpectedName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		asset    string
+		goos     string
+		goarch   string
+		pkgFmt   string
+		wantName string
+		wantHit  bool
+	}{
+		{
+			name:     "linux amd64 deb",
+			asset:    "kite-v0.0.3-linux-amd64.deb",
+			goos:     "linux",
+			goarch:   "amd64",
+			pkgFmt:   "deb",
+			wantName: "kite-v0.0.3-linux-amd64.deb",
+			wantHit:  true,
+		},
+		{
+			name:     "linux amd64 rpm",
+			asset:    "kite-v0.0.3-linux-amd64.rpm",
+			goos:     "linux",
+			goarch:   "amd64",
+			pkgFmt:   "rpm",
+			wantName: "kite-v0.0.3-linux-amd64.rpm",
+			wantHit:  true,
+		},
+		{
+			name:     "linux arm64 deb",
+			asset:    "kite-v0.0.3-linux-arm64.deb",
+			goos:     "linux",
+			goarch:   "arm64",
+			pkgFmt:   "deb",
+			wantName: "kite-v0.0.3-linux-arm64.deb",
+			wantHit:  true,
+		},
+		{
+			name:     "linux arm64 rpm",
+			asset:    "kite-v0.0.3-linux-arm64.rpm",
+			goos:     "linux",
+			goarch:   "arm64",
+			pkgFmt:   "rpm",
+			wantName: "kite-v0.0.3-linux-arm64.rpm",
+			wantHit:  true,
+		},
+		{
+			name:     "rpm does not match deb format",
+			asset:    "kite-v0.0.3-linux-amd64.rpm",
+			goos:     "linux",
+			goarch:   "amd64",
+			pkgFmt:   "deb",
+			wantName: "kite-v0.0.3-linux-amd64.deb",
+			wantHit:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := matchAssetName(tc.asset, tc.goos, tc.goarch, tc.pkgFmt); got != tc.wantHit {
+				t.Fatalf("matchAssetName(%q) = %v, want %v", tc.asset, got, tc.wantHit)
+			}
+			gotName, ok := expectedReleaseAssetName("v0.0.3", tc.goos, tc.goarch, tc.pkgFmt)
+			if !ok || gotName != tc.wantName {
+				t.Fatalf("expectedReleaseAssetName() = (%q, %v), want (%q, true)", gotName, ok, tc.wantName)
 			}
 		})
 	}
@@ -195,11 +317,11 @@ func TestVerifySHA256(t *testing.T) {
 func TestKiteServiceInstallUpdate(t *testing.T) {
 	t.Parallel()
 
-	suffix, ok := releaseAssetSuffix(runtime.GOOS, runtime.GOARCH)
+	suffixes, ok := releaseAssetSuffixes(runtime.GOOS, runtime.GOARCH, currentLinuxPackageFormat())
 	if !ok {
 		t.Skipf("unsupported test platform %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
-	assetName := "kite-0.0.2-alpha.4" + suffix
+	assetName := "kite-0.0.2-alpha.4" + suffixes[0]
 	installerPayload := []byte("fake-kite-installer-bytes-for-e2e-verification")
 	sumBytes := sha256.Sum256(installerPayload)
 	validHex := hex.EncodeToString(sumBytes[:])
@@ -493,11 +615,11 @@ func TestParseLatestAtomReleaseIgnoresNonSemverTags(t *testing.T) {
 }
 
 func TestInstallUpdateRecreatesMissingTempDir(t *testing.T) {
-	suffix, ok := releaseAssetSuffix(runtime.GOOS, runtime.GOARCH)
+	suffixes, ok := releaseAssetSuffixes(runtime.GOOS, runtime.GOARCH, currentLinuxPackageFormat())
 	if !ok {
 		t.Skipf("unsupported test platform %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
-	assetName := "kite-0.0.2-alpha.4" + suffix
+	assetName := "kite-0.0.2-alpha.4" + suffixes[0]
 	installerPayload := []byte("fake-kite-installer-bytes-missing-tmpdir")
 	sumBytes := sha256.Sum256(installerPayload)
 	validHex := hex.EncodeToString(sumBytes[:])

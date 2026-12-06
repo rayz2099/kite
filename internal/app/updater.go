@@ -142,7 +142,8 @@ func (s *KiteService) CheckUpdate(ctx context.Context, useProxy bool) (UpdateInf
 
 	if dlBase, ok := releaseDownloadBaseURL(releaseURL, rel.tag); ok {
 		info.ChecksumURL = dlBase + "/" + checksumAssetName
-		if assetName, ok := expectedReleaseAssetName(rel.tag, runtime.GOOS, runtime.GOARCH); ok {
+		pkgFmt := currentLinuxPackageFormat()
+		if assetName, ok := expectedReleaseAssetName(rel.tag, runtime.GOOS, runtime.GOARCH, pkgFmt); ok {
 			info.AssetName = assetName
 			info.AssetURL = dlBase + "/" + githubAssetURLFilename(assetName)
 		}
@@ -227,12 +228,31 @@ func releaseDownloadBaseURL(releaseURL, tag string) (string, bool) {
 	return "", false
 }
 
-func expectedReleaseAssetName(tag, goos, goarch string) (string, bool) {
+// detectLinuxPackageFormat 根据系统中可用的包管理器判断 Linux 安装包格式；仅存在 rpm 且不存在 dpkg 时返回 "rpm"，否则返回 "deb"。
+func detectLinuxPackageFormat(lookPath func(string) (string, error)) string {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	_, dpkgErr := lookPath("dpkg")
+	_, rpmErr := lookPath("rpm")
+	if rpmErr == nil && dpkgErr != nil {
+		return "rpm"
+	}
+	return "deb"
+}
+
+func currentLinuxPackageFormat() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	return detectLinuxPackageFormat(exec.LookPath)
+}
+
+func expectedReleaseAssetName(tag, goos, goarch, linuxPkgFormat string) (string, bool) {
 	cleanTag := strings.TrimSpace(tag)
 	if cleanTag == "" {
 		return "", false
 	}
-	ver := cleanVersion(cleanTag)
 	switch goos + "/" + goarch {
 	case "darwin/arm64":
 		return fmt.Sprintf("kite-%s-darwin-arm64.dmg", cleanTag), true
@@ -242,12 +262,12 @@ func expectedReleaseAssetName(tag, goos, goarch string) (string, bool) {
 		return fmt.Sprintf("kite-%s-windows-amd64-setup.exe", cleanTag), true
 	case "windows/arm64":
 		return fmt.Sprintf("kite-%s-windows-arm64-setup.exe", cleanTag), true
-	case "linux/amd64":
-		debVer := strings.ReplaceAll(ver, "-", "~")
-		return fmt.Sprintf("kite_%s_amd64.deb", debVer), true
-	case "linux/arm64":
-		debVer := strings.ReplaceAll(ver, "-", "~")
-		return fmt.Sprintf("kite_%s_arm64.deb", debVer), true
+	case "linux/amd64", "linux/arm64":
+		ext := "deb"
+		if linuxPkgFormat == "rpm" {
+			ext = "rpm"
+		}
+		return fmt.Sprintf("kite-%s-linux-%s.%s", cleanTag, goarch, ext), true
 	default:
 		return "", false
 	}
@@ -385,7 +405,7 @@ func (s *KiteService) InstallUpdate(ctx context.Context, useProxy bool) error {
 		return fmt.Errorf("download checksum manifest: %w", err)
 	}
 
-	assetName, err := selectAssetFromChecksums(sumsContent, runtime.GOOS, runtime.GOARCH)
+	assetName, err := selectAssetFromChecksums(sumsContent, runtime.GOOS, runtime.GOARCH, currentLinuxPackageFormat())
 	if err != nil {
 		return err
 	}
@@ -418,13 +438,14 @@ func (s *KiteService) InstallUpdate(ctx context.Context, useProxy bool) error {
 	return nil
 }
 
-// selectAssetFromChecksums 从 SHA256SUMS.txt 清单中按目标系统与架构后缀匹配对应的安装包文件名。
-func selectAssetFromChecksums(sumsContent []byte, goos, goarch string) (string, error) {
-	suffix, ok := releaseAssetSuffix(goos, goarch)
+// selectAssetFromChecksums 从 SHA256SUMS.txt 清单中按目标系统、架构与包格式优先级匹配对应的安装包文件名。
+func selectAssetFromChecksums(sumsContent []byte, goos, goarch, linuxPkgFormat string) (string, error) {
+	suffixes, ok := releaseAssetSuffixes(goos, goarch, linuxPkgFormat)
 	if !ok {
 		return "", fmt.Errorf("platform %s/%s: %w", goos, goarch, ErrUnsupportedOS)
 	}
 
+	var names []string
 	scanner := bufio.NewScanner(bytes.NewReader(sumsContent))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -444,32 +465,57 @@ func selectAssetFromChecksums(sumsContent []byte, goos, goarch string) (string, 
 		}
 		name := strings.TrimPrefix(fields[1], "*")
 		name = strings.TrimPrefix(name, "./")
-		if strings.HasSuffix(name, suffix) {
-			return name, nil
-		}
+		names = append(names, name)
 	}
 	if err := scanner.Err(); err != nil {
 		return "", fmt.Errorf("scan checksum manifest: %w", err)
 	}
-	return "", fmt.Errorf("asset suffix %q: %w", suffix, ErrReleaseAssetNotFound)
+
+	for _, suffix := range suffixes {
+		for _, name := range names {
+			if strings.HasSuffix(name, suffix) {
+				return name, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("asset suffixes %q: %w", strings.Join(suffixes, ","), ErrReleaseAssetNotFound)
 }
 
-func releaseAssetSuffix(goos, goarch string) (string, bool) {
+// matchAssetName 判断单个发布文件名是否匹配目标平台、架构与 Linux 包格式。
+func matchAssetName(name, goos, goarch, linuxPkgFormat string) bool {
+	suffixes, ok := releaseAssetSuffixes(goos, goarch, linuxPkgFormat)
+	if !ok {
+		return false
+	}
+	for _, suffix := range suffixes {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func releaseAssetSuffixes(goos, goarch, linuxPkgFormat string) ([]string, bool) {
 	switch goos + "/" + goarch {
 	case "darwin/arm64":
-		return "-darwin-arm64.dmg", true
+		return []string{"-darwin-arm64.dmg"}, true
 	case "darwin/amd64":
-		return "-darwin-amd64.dmg", true
+		return []string{"-darwin-amd64.dmg"}, true
 	case "windows/amd64":
-		return "-windows-amd64-setup.exe", true
+		return []string{"-windows-amd64-setup.exe"}, true
 	case "windows/arm64":
-		return "-windows-arm64-setup.exe", true
-	case "linux/amd64":
-		return "_amd64.deb", true
-	case "linux/arm64":
-		return "_arm64.deb", true
+		return []string{"-windows-arm64-setup.exe"}, true
+	case "linux/amd64", "linux/arm64":
+		ext := "deb"
+		if linuxPkgFormat == "rpm" {
+			ext = "rpm"
+		}
+		return []string{
+			fmt.Sprintf("-linux-%s.%s", goarch, ext),
+			fmt.Sprintf("_%s.%s", goarch, ext),
+		}, true
 	default:
-		return "", false
+		return nil, false
 	}
 }
 
