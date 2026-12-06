@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/xml"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -136,5 +138,27 @@ func TestInstallValidation(t *testing.T) {
 				t.Fatalf("Install(%q) expected error, got nil", tc.binaryPath)
 			}
 		})
+	}
+}
+
+func TestWriteTempPlistCreatesMissingTempDir(t *testing.T) {
+	missingTmp := filepath.Join(t.TempDir(), "kite-update-deleted")
+	t.Setenv("TMPDIR", missingTmp)
+
+	payload := []byte("<plist version=\"1.0\"><dict/></plist>\n")
+	tmpPath, err := writeTempPlist(payload)
+	if err != nil {
+		t.Fatalf("writeTempPlist() with missing TMPDIR failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Remove(tmpPath)
+	})
+
+	got, err := os.ReadFile(tmpPath)
+	if err != nil {
+		t.Fatalf("read temp plist: %v", err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("temp plist content mismatch: got %q, want %q", got, payload)
 	}
 }

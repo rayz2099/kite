@@ -362,6 +362,9 @@ func (s *KiteService) InstallUpdate(ctx context.Context, useProxy bool) error {
 		return fmt.Errorf("configure update http client: %w", err)
 	}
 
+	if err := os.MkdirAll(os.TempDir(), 0o700); err != nil {
+		return fmt.Errorf("ensure update temp dir: %w", err)
+	}
 	tmpDir, err := os.MkdirTemp("", "kite-update-*")
 	if err != nil {
 		return fmt.Errorf("create update temp dir: %w", err)

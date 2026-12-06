@@ -20,12 +20,12 @@ set -eu
 PID="$1"
 DMG="$2"
 TARGET="$3"
-TMPDIR="$4"
-MNT="$TMPDIR/mnt"
+WORK_DIR="$4"
+MNT="$WORK_DIR/mnt"
 
 cleanup() {
   hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
-  rm -rf "$TMPDIR"
+  rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
 
@@ -54,8 +54,12 @@ fi
 rm -rf "$TARGET"
 ditto "$SRC" "$TARGET"
 hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
-rm -rf "$TMPDIR"
+rm -rf "$WORK_DIR"
 trap - EXIT
+cd /
+if [ -n "${TMPDIR:-}" ] && [ ! -d "$TMPDIR" ]; then
+  unset TMPDIR
+fi
 open -n "$TARGET"
 `
 
@@ -64,12 +68,12 @@ set -eu
 PID="$1"
 DMG="$2"
 TARGET="$3"
-TMPDIR="$4"
-MNT="$TMPDIR/mnt"
+WORK_DIR="$4"
+MNT="$WORK_DIR/mnt"
 
 cleanup() {
   hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
-  rm -rf "$TMPDIR"
+  rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
 
@@ -104,8 +108,12 @@ end run
 APPLESCRIPT
 
 hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
-rm -rf "$TMPDIR"
+rm -rf "$WORK_DIR"
 trap - EXIT
+cd /
+if [ -n "${TMPDIR:-}" ] && [ ! -d "$TMPDIR" ]; then
+  unset TMPDIR
+fi
 open -n "$TARGET"
 `
 
@@ -116,7 +124,7 @@ func applyDownloadedUpdate(ctx context.Context, installerPath, currentExecPath s
 	}
 
 	targetApp := resolveDarwinAppBundle(currentExecPath)
-	tmpDir := filepath.Dir(installerPath)
+	workDir := filepath.Dir(installerPath)
 	script := darwinDirectInstallScript
 	if !isDarwinInstallWritable(targetApp) {
 		// 显式前置检测目标目录可写性，仅在无写权限时拉起 macOS 管理员授权对话框。
@@ -124,7 +132,8 @@ func applyDownloadedUpdate(ctx context.Context, installerPath, currentExecPath s
 	}
 
 	pidStr := strconv.Itoa(os.Getpid())
-	cmd := exec.Command("/bin/sh", "-c", script, "_", pidStr, installerPath, targetApp, tmpDir)
+	cmd := exec.Command("/bin/sh", "-c", script, "_", pidStr, installerPath, targetApp, workDir)
+	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch darwin updater: %w", err)

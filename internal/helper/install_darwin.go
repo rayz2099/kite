@@ -111,28 +111,43 @@ func Install(ctx context.Context, binaryPath string) error {
 		return fmt.Errorf("install helper: %w", err)
 	}
 
-	tmpFile, err := os.CreateTemp("", "kite-helper-*.plist")
+	tmpPath, err := writeTempPlist(plistData)
 	if err != nil {
-		return fmt.Errorf("create temp plist: %w", err)
+		return err
 	}
-	tmpPath := tmpFile.Name()
 	defer func() {
 		_ = os.Remove(tmpPath)
 	}()
-
-	if _, err := tmpFile.Write(plistData); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("write temp plist: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temp plist: %w", err)
-	}
 
 	shellCmd := buildInstallShellCommand(binaryPath, tmpPath)
 	if err := runAdminShellScript(ctx, shellCmd); err != nil {
 		return fmt.Errorf("install helper: %w", err)
 	}
 	return nil
+}
+
+// writeTempPlist 将 LaunchDaemon plist 写入临时文件；写入前先确保临时目录存在，
+// 避免进程继承已被清理的 TMPDIR 时创建临时文件失败。
+func writeTempPlist(plistData []byte) (string, error) {
+	if err := os.MkdirAll(os.TempDir(), 0o700); err != nil {
+		return "", fmt.Errorf("ensure temp dir: %w", err)
+	}
+	tmpFile, err := os.CreateTemp("", "kite-helper-*.plist")
+	if err != nil {
+		return "", fmt.Errorf("create temp plist: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+
+	if _, err := tmpFile.Write(plistData); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("write temp plist: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("close temp plist: %w", err)
+	}
+	return tmpPath, nil
 }
 
 // Uninstall 通过 macOS 原生授权弹窗停用 LaunchDaemon 并清理 plist、已安装二进制与 Socket 文件。

@@ -39,6 +39,10 @@ func Install(ctx context.Context, binaryPath string) error {
 		return fmt.Errorf("install helper: %w", err)
 	}
 
+	// 写入临时单元文件前确保临时目录存在，避免进程继承失效 TMPDIR 时创建失败。
+	if err := os.MkdirAll(os.TempDir(), 0o700); err != nil {
+		return fmt.Errorf("ensure temp dir: %w", err)
+	}
 	tmpFile, err := os.CreateTemp("", "kite-helper-*.service")
 	if err != nil {
 		return fmt.Errorf("create temp unit: %w", err)

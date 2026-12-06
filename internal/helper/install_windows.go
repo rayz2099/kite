@@ -170,6 +170,10 @@ func buildUninstallPowerShellScript(dstBinary, resultLog string) string {
 }
 
 func runElevatedPowerShell(ctx context.Context, buildScript func(resultLog string) string) error {
+	// 写入提权脚本与结果日志前确保临时目录存在，避免异常环境导致创建临时文件失败。
+	if err := os.MkdirAll(os.TempDir(), 0o700); err != nil {
+		return fmt.Errorf("ensure temp dir: %w", err)
+	}
 	scriptFile, err := os.CreateTemp("", "kite-helper-*.ps1")
 	if err != nil {
 		return fmt.Errorf("create temp powershell script: %w", err)

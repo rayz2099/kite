@@ -491,3 +491,72 @@ func TestParseLatestAtomReleaseIgnoresNonSemverTags(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallUpdateRecreatesMissingTempDir(t *testing.T) {
+	suffix, ok := releaseAssetSuffix(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Skipf("unsupported test platform %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	assetName := "kite-0.0.2-alpha.4" + suffix
+	installerPayload := []byte("fake-kite-installer-bytes-missing-tmpdir")
+	sumBytes := sha256.Sum256(installerPayload)
+	validHex := hex.EncodeToString(sumBytes[:])
+
+	missingTmp := filepath.Join(t.TempDir(), "kite-deleted-tmpdir")
+	t.Setenv("TMPDIR", missingTmp)
+	t.Setenv("TEMP", missingTmp)
+	t.Setenv("TMP", missingTmp)
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases.atom":
+			w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+			_, _ = w.Write([]byte(buildAtomFeedXML(srv.URL, "v0.0.2-alpha.4")))
+		case "/releases/download/v0.0.2-alpha.4/" + githubAssetURLFilename(assetName):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(installerPayload)
+		case "/releases/download/v0.0.2-alpha.4/SHA256SUMS.txt":
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "%s  %s\n", validHex, assetName)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	store, err := profile.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	desktop := &fakeDesktopRuntime{}
+	var appliedInstaller string
+
+	svc, err := NewKiteService(Config{
+		IPCClient:        ipc.NewClient("/tmp/unused-kite-install-missing-tmp.sock"),
+		Store:            store,
+		Version:          "0.0.2-alpha.3",
+		UpdateAPIURL:     srv.URL + "/releases.atom",
+		UpdateHTTPClient: srv.Client(),
+		Desktop:          desktop,
+		ApplyUpdateFn: func(_ context.Context, installerPath, _ string) error {
+			appliedInstaller = installerPath
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewKiteService: %v", err)
+	}
+	t.Cleanup(func() {
+		if appliedInstaller != "" {
+			_ = os.RemoveAll(filepath.Dir(appliedInstaller))
+		}
+	})
+
+	if err := svc.InstallUpdate(context.Background(), false); err != nil {
+		t.Fatalf("InstallUpdate() with missing temp dir failed: %v", err)
+	}
+	if appliedInstaller == "" {
+		t.Fatalf("expected ApplyUpdateFn to be called")
+	}
+}
