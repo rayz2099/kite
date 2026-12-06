@@ -92,6 +92,28 @@ func Synthesize(opts SynthOptions) ([]byte, error) {
 	return marshalConfig(doc)
 }
 
+// IsMinimalSingBoxConfig 判断原始 sing-box JSON 是否为缺少入站或路由段的最小通用配置（如仅含 outbounds 的三端通用 kite.json）。
+func IsMinimalSingBoxConfig(raw []byte) bool {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return false
+	}
+	return isMinimalSingBoxDoc(doc)
+}
+
+func isMinimalSingBoxDoc(doc map[string]any) bool {
+	if _, ok := doc["outbounds"].([]any); !ok {
+		return false
+	}
+	for _, key := range []string{"inbounds", "route"} {
+		val, exists := doc[key]
+		if !exists || val == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func synthesizeNative(opts SynthOptions) ([]byte, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(opts.NativeConfig, &doc); err != nil || doc == nil {
@@ -100,6 +122,10 @@ func synthesizeNative(opts SynthOptions) ([]byte, error) {
 
 	if _, ok := doc["outbounds"].([]any); !ok {
 		return nil, fmt.Errorf("native config missing outbounds: %w", ErrInvalidConfig)
+	}
+
+	if isMinimalSingBoxDoc(doc) {
+		return synthesizeMinimalNative(doc, opts)
 	}
 
 	if !opts.TUNEnabled {
@@ -111,6 +137,71 @@ func synthesizeNative(opts SynthOptions) ([]byte, error) {
 	applyLocalOverrides(doc, opts)
 
 	return marshalConfig(doc)
+}
+
+// synthesizeMinimalNative 将仅含出站的跨平台通用 sing-box 配置合并到当前平台模板，并自动应用 Kite 分流 DNS、路由与本地覆盖。
+func synthesizeMinimalNative(doc map[string]any, opts SynthOptions) ([]byte, error) {
+	rawTemplate, err := loadTemplateBytes(opts.Platform)
+	if err != nil {
+		return nil, err
+	}
+
+	var baseDoc map[string]any
+	if err := json.Unmarshal(rawTemplate, &baseDoc); err != nil {
+		return nil, fmt.Errorf("parse embedded template: %w", err)
+	}
+
+	templateRuleSets := extractTemplateRuleSets(baseDoc)
+	for key, val := range doc {
+		if val != nil {
+			baseDoc[key] = val
+		}
+	}
+
+	if !opts.TUNEnabled {
+		stripTUNInbound(baseDoc)
+	} else {
+		ensureNativeTUNInbound(baseDoc)
+	}
+
+	effectiveOpts := opts
+	effectiveOpts.UseKiteRules = true
+	if effectiveOpts.RuleConfig == nil {
+		defaultRule := rule.DefaultConfig()
+		effectiveOpts.RuleConfig = &defaultRule
+	}
+	if effectiveOpts.DNSConfig == nil {
+		defaultDNS := dns.DefaultConfig()
+		effectiveOpts.DNSConfig = &defaultDNS
+	}
+	if len(effectiveOpts.RuleSets) == 0 && len(templateRuleSets) > 0 {
+		effectiveOpts.RuleSets = templateRuleSets
+	}
+
+	applyKiteRules(baseDoc, effectiveOpts)
+	applyLocalOverrides(baseDoc, opts)
+
+	return marshalConfig(baseDoc)
+}
+
+func extractTemplateRuleSets(doc map[string]any) []map[string]any {
+	route, ok := doc["route"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	rawList, ok := route["rule_set"].([]any)
+	if !ok || len(rawList) == 0 {
+		return nil
+	}
+	result := make([]map[string]any, 0, len(rawList))
+	for _, item := range rawList {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		result = append(result, maps.Clone(obj))
+	}
+	return result
 }
 
 func loadTemplateBytes(platform string) ([]byte, error) {

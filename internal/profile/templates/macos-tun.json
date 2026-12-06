@@ -14,8 +14,7 @@
         "tag": "direct-dns",
         "type": "udp",
         "server": "114.114.114.114",
-        "server_port": 53,
-        "detour": "direct-out"
+        "server_port": 53
       },
       {
         "tag": "dial-dns",
@@ -26,8 +25,7 @@
         "tls": {
           "enabled": true,
           "server_name": "doh.pub"
-        },
-        "detour": "direct-out"
+        }
       },
       {
         "tag": "remote-dns",

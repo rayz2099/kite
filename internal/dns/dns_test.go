@@ -282,12 +282,12 @@ func TestBuildDNSComplianceAndOrder(t *testing.T) {
 		}
 
 		dial := findServer(servers, ServerTagDial)
-		if dial["type"] != "https" || dial["server"] != "1.12.12.12" || dial["detour"] != detourDirect {
-			t.Fatalf("unexpected dial-dns server: %#v", dial)
+		if _, hasDetour := dial["detour"]; dial["type"] != "https" || dial["server"] != "1.12.12.12" || hasDetour {
+			t.Fatalf("unexpected dial-dns server (must omit detour): %#v", dial)
 		}
 		direct := findServer(servers, ServerTagDirect)
-		if direct["type"] != "https" || direct["server"] != "1.12.12.12" || direct["detour"] != detourDirect {
-			t.Fatalf("unexpected direct-dns server: %#v", direct)
+		if _, hasDetour := direct["detour"]; direct["type"] != "https" || direct["server"] != "1.12.12.12" || hasDetour {
+			t.Fatalf("unexpected direct-dns server (must omit detour): %#v", direct)
 		}
 		remote := findServer(servers, ServerTagRemote)
 		if remote["type"] != "https" || remote["server"] != "8.8.8.8" || remote["detour"] != detourURLTest {
@@ -367,8 +367,8 @@ func TestBuildDNSComplianceAndOrder(t *testing.T) {
 		}
 
 		direct := findServer(servers, ServerTagDirect)
-		if direct["type"] != "udp" || direct["server"] != "223.5.5.5" || direct["server_port"] != 53 || direct["detour"] != detourDirect {
-			t.Fatalf("unexpected udp direct-dns: %#v", direct)
+		if _, hasDetour := direct["detour"]; direct["type"] != "udp" || direct["server"] != "223.5.5.5" || direct["server_port"] != 53 || hasDetour {
+			t.Fatalf("unexpected udp direct-dns (must omit detour): %#v", direct)
 		}
 
 		remote := findServer(servers, ServerTagRemote)

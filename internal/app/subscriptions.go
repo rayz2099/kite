@@ -89,7 +89,8 @@ func (s *KiteService) AddSubscription(
 	}
 
 	// Draft 与 Applied 始终持久化包含完整 tun-in 的 canonical 配置，运行时再按 TUN 开关派生。
-	useKiteRules := parsed.Format != subscription.FormatSingBox
+	isMinimalSingBox := parsed.Format == subscription.FormatSingBox && profile.IsMinimalSingBoxConfig(parsed.NativeConfig)
+	useKiteRules := parsed.Format != subscription.FormatSingBox || isMinimalSingBox
 	configJSON, err := s.synthesizeParsed(parsed, true, useKiteRules)
 	if err != nil {
 		return SubscriptionItem{}, err
@@ -105,6 +106,10 @@ func (s *KiteService) AddSubscription(
 		ExcludePattern: trimmedExclude,
 		NodeCount:      countParsedNodes(parsed),
 		UpdatedAt:      now,
+	}
+	if isMinimalSingBox {
+		enabled := true
+		sub.UseKiteRules = &enabled
 	}
 	if userInfo != nil {
 		sub.UploadBytes = userInfo.Upload
@@ -182,7 +187,11 @@ func (s *KiteService) UpdateSubscription(
 		// 本地文件编辑后立即生成 canonical Draft，保持与 AddSubscription 一致且不中断运行中的 Core。
 		nextSub := existingSub
 		nextSub.Format = string(parsed.Format)
-		configJSON, synthErr := s.synthesizeParsed(parsed, true, nextSub.UsesKiteRules())
+		autoEnableKiteRules := parsed.Format == subscription.FormatSingBox &&
+			profile.IsMinimalSingBoxConfig(parsed.NativeConfig) &&
+			existingSub.UseKiteRules == nil
+		useKiteRules := nextSub.UsesKiteRules() || autoEnableKiteRules
+		configJSON, synthErr := s.synthesizeParsed(parsed, true, useKiteRules)
 		if synthErr != nil {
 			return SubscriptionItem{}, synthErr
 		}
@@ -197,6 +206,11 @@ func (s *KiteService) UpdateSubscription(
 		}
 		if _, err := s.store.UpdateSubscriptionConfig(trimmedID, patch); err != nil {
 			return SubscriptionItem{}, fmt.Errorf("update subscription config: %w", err)
+		}
+		if autoEnableKiteRules {
+			if _, err := s.store.SetSubscriptionKiteRules(trimmedID, true); err != nil {
+				return SubscriptionItem{}, fmt.Errorf("auto-enable kite rules: %w", err)
+			}
 		}
 		if err := s.store.SaveDraft(trimmedID, configJSON); err != nil {
 			return SubscriptionItem{}, fmt.Errorf("save updated draft: %w", err)
@@ -360,7 +374,11 @@ func (s *KiteService) RefreshSubscription(ctx context.Context, id string, usePro
 	}
 
 	// 刷新 Draft 保持完整 canonical 配置，避免在 TUN 关闭状态下丢失原始 tun-in 定义。
-	configJSON, err := s.synthesizeParsed(parsed, true, sub.UsesKiteRules())
+	autoEnableKiteRules := parsed.Format == subscription.FormatSingBox &&
+		profile.IsMinimalSingBoxConfig(parsed.NativeConfig) &&
+		sub.UseKiteRules == nil
+	useKiteRules := sub.UsesKiteRules() || autoEnableKiteRules
+	configJSON, err := s.synthesizeParsed(parsed, true, useKiteRules)
 	if err != nil {
 		_, _ = s.store.UpdateSubscriptionMeta(sub.ID, sub.NodeCount, sub.UpdatedAt, err.Error())
 		return SubscriptionItem{}, err
@@ -368,6 +386,11 @@ func (s *KiteService) RefreshSubscription(ctx context.Context, id string, usePro
 
 	if err := s.store.SaveDraft(sub.ID, configJSON); err != nil {
 		return SubscriptionItem{}, fmt.Errorf("save refreshed draft: %w", err)
+	}
+	if autoEnableKiteRules {
+		if _, err := s.store.SetSubscriptionKiteRules(sub.ID, true); err != nil {
+			return SubscriptionItem{}, fmt.Errorf("auto-enable kite rules: %w", err)
+		}
 	}
 
 	now := time.Now().UTC()

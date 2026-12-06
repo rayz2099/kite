@@ -7,7 +7,6 @@ import (
 )
 
 const (
-	detourDirect  = "direct-out"
 	detourURLTest = "url-test-out"
 
 	cacheCapacity = 65536
@@ -60,7 +59,7 @@ func BuildDNS(opts BuildOptions) map[string]any {
 			"type": "local",
 		},
 		buildDialDNSServer(),
-		buildUpstreamServer(ServerTagDirect, cfg.DirectServer, detourDirect),
+		buildUpstreamServer(ServerTagDirect, cfg.DirectServer, ""),
 		buildUpstreamServer(ServerTagRemote, cfg.RemoteServer, detourURLTest),
 	}
 
@@ -159,6 +158,7 @@ func BuildDNS(opts BuildOptions) map[string]any {
 }
 
 // buildDialDNSServer 构造固定直连 IP 的 DoH 引导服务器，防止代理节点域名解析陷入循环依赖。
+// sing-box 1.12+ 在省略 detour 时默认直接拨号，若显式指向空的 direct 出站会在启动阶段报错。
 func buildDialDNSServer() map[string]any {
 	return map[string]any{
 		"tag":         ServerTagDial,
@@ -170,7 +170,6 @@ func buildDialDNSServer() map[string]any {
 			"enabled":     true,
 			"server_name": "doh.pub",
 		},
-		"detour": detourDirect,
 	}
 }
 
@@ -182,22 +181,28 @@ func buildUpstreamServer(tag, rawServer, detour string) map[string]any {
 	target := cmp.Or(strings.TrimSpace(rawServer), defaultAddr)
 	spec, err := parseServerSpec(target)
 	if err != nil {
-		return map[string]any{
+		srv := map[string]any{
 			"tag":    tag,
 			"type":   "udp",
 			"server": target,
-			"detour": detour,
 		}
+		if detour != "" {
+			srv["detour"] = detour
+		}
+		return srv
 	}
 
 	if spec.kind == "udp" {
-		return map[string]any{
+		srv := map[string]any{
 			"tag":         tag,
 			"type":        "udp",
 			"server":      spec.host,
 			"server_port": int(spec.port),
-			"detour":      detour,
 		}
+		if detour != "" {
+			srv["detour"] = detour
+		}
+		return srv
 	}
 
 	serverHost := spec.host
@@ -224,7 +229,9 @@ func buildUpstreamServer(tag, rawServer, detour string) map[string]any {
 		"server_port": int(spec.port),
 		"path":        spec.path,
 		"tls":         tlsCfg,
-		"detour":      detour,
+	}
+	if detour != "" {
+		srv["detour"] = detour
 	}
 	if needsDomainResolver {
 		srv["domain_resolver"] = ServerTagDial
