@@ -15,6 +15,8 @@ English | [简体中文](./README.zh-CN.md)
 
 </p>
 
+![Kite Activity](./docs/screenshots/activity-en.jpg)
+
 ---
 
 ## Features

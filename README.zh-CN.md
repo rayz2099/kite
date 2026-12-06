@@ -15,6 +15,8 @@
 
 </p>
 
+![Kite 活动页](./docs/screenshots/activity-zh.jpg)
+
 ---
 
 ## 核心特性
