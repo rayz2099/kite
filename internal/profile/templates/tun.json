@@ -1,0 +1,90 @@
+{
+  "log": {
+    "disabled": false,
+    "level": "warn",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "mixed-in",
+      "listen": "127.0.0.1",
+      "listen_port": 1088,
+      "set_system_proxy": false
+    },
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": ["198.18.0.1/30"],
+      "auto_route": true,
+      "strict_route": false,
+      "stack": "mixed",
+      "route_exclude_address": [
+        "100.64.0.0/10",
+        "fd7a:115c:a1e0::/48"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "proxy-out",
+      "type": "selector",
+      "outbounds": ["url-test-out", "direct-out"],
+      "interrupt_exist_connections": true
+    },
+    {
+      "tag": "url-test-out",
+      "type": "urltest",
+      "outbounds": [],
+      "url": "https://www.google.com/generate_204",
+      "interval": "5m",
+      "tolerance": 50
+    },
+    {
+      "tag": "direct-out",
+      "type": "direct",
+      "domain_resolver": {
+        "server": "direct-dns",
+        "strategy": "ipv4_only"
+      }
+    },
+    {
+      "tag": "internal-out",
+      "type": "direct",
+      "domain_resolver": {
+        "server": "system-dns",
+        "strategy": "ipv4_only"
+      }
+    }
+  ],
+  "route": {
+    "rule_set": [
+      {
+        "format": "binary",
+        "tag": "geoip-cn",
+        "type": "remote",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+        "download_detour": "direct-out",
+        "update_interval": "1d"
+      },
+      {
+        "format": "binary",
+        "tag": "geosite-cn",
+        "type": "remote",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-cn.srs",
+        "download_detour": "direct-out",
+        "update_interval": "1d"
+      }
+    ]
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "cache.db"
+    },
+    "clash_api": {
+      "external_controller": "127.0.0.1:19090",
+      "default_mode": "rule"
+    }
+  }
+}

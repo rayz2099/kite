@@ -3,6 +3,7 @@ package profile
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/rayz2099/kite/internal/dns"
@@ -224,6 +225,9 @@ func TestSynthesizeMinimalUniversalConfig(t *testing.T) {
 			if !ok || dnsObj["final"] != dns.ServerTagRemote {
 				t.Fatalf("unexpected dns section: %#v", doc["dns"])
 			}
+			if _, hasDeprecated := dnsObj["independent_cache"]; hasDeprecated {
+				t.Fatalf("dns must not emit deprecated independent_cache on %s", tc.platform)
+			}
 			routeObj, ok := doc["route"].(map[string]any)
 			if !ok || routeObj["final"] != rule.OutboundProxy {
 				t.Fatalf("unexpected route section: %#v", doc["route"])
@@ -243,6 +247,119 @@ func TestSynthesizeMinimalUniversalConfig(t *testing.T) {
 			wantCache := filepath.Join(dataDir, defaultCacheFileName)
 			if cacheFile["path"] != wantCache {
 				t.Fatalf("cache_file.path = %v, want %q", cacheFile["path"], wantCache)
+			}
+		})
+	}
+}
+
+func TestSynthesizePlatformTUNAndDNS(t *testing.T) {
+	t.Parallel()
+
+	sampleNodes := []map[string]any{
+		{
+			"type":        "shadowsocks",
+			"tag":         "hk-01",
+			"server":      "hk.example.com",
+			"server_port": 8388,
+			"method":      "aes-256-gcm",
+			"password":    "secret",
+		},
+	}
+
+	tests := []struct {
+		name             string
+		platform         string
+		nativeConfig     []byte
+		wantAutoRedirect bool
+	}{
+		{
+			name:             "linux node list enables auto_redirect",
+			platform:         "linux",
+			wantAutoRedirect: true,
+		},
+		{
+			name:             "linux minimal native enables auto_redirect",
+			platform:         "linux",
+			nativeConfig:     []byte(universalKiteJSON),
+			wantAutoRedirect: true,
+		},
+		{
+			name:             "darwin node list omits auto_redirect",
+			platform:         "darwin",
+			wantAutoRedirect: false,
+		},
+		{
+			name:             "windows node list omits auto_redirect",
+			platform:         "windows",
+			wantAutoRedirect: false,
+		},
+		{
+			name:             "windows minimal native omits auto_redirect",
+			platform:         "windows",
+			nativeConfig:     []byte(universalKiteJSON),
+			wantAutoRedirect: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := SynthOptions{
+				Platform:     tc.platform,
+				TUNEnabled:   true,
+				DataDir:      t.TempDir(),
+				NativeConfig: tc.nativeConfig,
+			}
+			if len(tc.nativeConfig) == 0 {
+				opts.Nodes = sampleNodes
+			}
+
+			out, err := Synthesize(opts)
+			if err != nil {
+				t.Fatalf("Synthesize(%s): %v", tc.name, err)
+			}
+
+			var doc map[string]any
+			if err := json.Unmarshal(out, &doc); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+
+			var tunInbound map[string]any
+			for _, item := range doc["inbounds"].([]any) {
+				obj, _ := item.(map[string]any)
+				if obj["type"] == "tun" {
+					tunInbound = obj
+					break
+				}
+			}
+			if tunInbound == nil {
+				t.Fatalf("missing tun inbound")
+			}
+
+			gotAutoRedirect, hasAutoRedirect := tunInbound["auto_redirect"]
+			if tc.wantAutoRedirect {
+				if !hasAutoRedirect || gotAutoRedirect != true {
+					t.Fatalf("tun-in.auto_redirect = %v (%v), want true", gotAutoRedirect, hasAutoRedirect)
+				}
+			} else if hasAutoRedirect {
+				t.Fatalf("non-linux tun-in must omit auto_redirect, got %v", gotAutoRedirect)
+			}
+
+			rawExclude, _ := tunInbound["route_exclude_address"].([]any)
+			exclude := make([]string, 0, len(rawExclude))
+			for _, entry := range rawExclude {
+				if s, ok := entry.(string); ok {
+					exclude = append(exclude, s)
+				}
+			}
+			if !slices.Equal(exclude, []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}) {
+				t.Fatalf("route_exclude_address = %v, want Tailscale CIDRs only", exclude)
+			}
+
+			dnsObj := doc["dns"].(map[string]any)
+			if _, hasDeprecated := dnsObj["independent_cache"]; hasDeprecated {
+				t.Fatalf("dns must not contain deprecated independent_cache")
 			}
 		})
 	}

@@ -15,7 +15,7 @@ import (
 
 const defaultCacheFileName = "cache.db"
 
-//go:embed templates/macos-tun.json templates/windows-tun.json templates/linux-tun.json
+//go:embed templates/tun.json
 var templateFS embed.FS
 
 var (
@@ -83,10 +83,13 @@ func Synthesize(opts SynthOptions) ([]byte, error) {
 		return nil, err
 	}
 
+	templateRuleSets := extractTemplateRuleSets(doc)
 	if !opts.TUNEnabled {
 		stripTUNInbound(doc)
+	} else {
+		applyPlatformTUNDefaults(doc, opts.Platform)
 	}
-	applyKiteRules(doc, opts)
+	applyKiteRules(doc, withDefaultRuleAndDNS(opts, templateRuleSets))
 	applyLocalOverrides(doc, opts)
 
 	return marshalConfig(doc)
@@ -131,7 +134,7 @@ func synthesizeNative(opts SynthOptions) ([]byte, error) {
 	if !opts.TUNEnabled {
 		stripTUNInbound(doc)
 	} else {
-		ensureNativeTUNInbound(doc)
+		ensureNativeTUNInbound(doc, opts.Platform)
 	}
 	applyKiteRules(doc, opts)
 	applyLocalOverrides(doc, opts)
@@ -139,7 +142,7 @@ func synthesizeNative(opts SynthOptions) ([]byte, error) {
 	return marshalConfig(doc)
 }
 
-// synthesizeMinimalNative 将仅含出站的跨平台通用 sing-box 配置合并到当前平台模板，并自动应用 Kite 分流 DNS、路由与本地覆盖。
+// synthesizeMinimalNative 将仅含出站的跨平台通用 sing-box 配置合并到统一骨架模板，并自动应用 Kite 分流 DNS、路由与本地覆盖。
 func synthesizeMinimalNative(doc map[string]any, opts SynthOptions) ([]byte, error) {
 	rawTemplate, err := loadTemplateBytes(opts.Platform)
 	if err != nil {
@@ -161,9 +164,17 @@ func synthesizeMinimalNative(doc map[string]any, opts SynthOptions) ([]byte, err
 	if !opts.TUNEnabled {
 		stripTUNInbound(baseDoc)
 	} else {
-		ensureNativeTUNInbound(baseDoc)
+		ensureNativeTUNInbound(baseDoc, opts.Platform)
+		applyPlatformTUNDefaults(baseDoc, opts.Platform)
 	}
 
+	applyKiteRules(baseDoc, withDefaultRuleAndDNS(opts, templateRuleSets))
+	applyLocalOverrides(baseDoc, opts)
+
+	return marshalConfig(baseDoc)
+}
+
+func withDefaultRuleAndDNS(opts SynthOptions, templateRuleSets []map[string]any) SynthOptions {
 	effectiveOpts := opts
 	effectiveOpts.UseKiteRules = true
 	if effectiveOpts.RuleConfig == nil {
@@ -177,11 +188,7 @@ func synthesizeMinimalNative(doc map[string]any, opts SynthOptions) ([]byte, err
 	if len(effectiveOpts.RuleSets) == 0 && len(templateRuleSets) > 0 {
 		effectiveOpts.RuleSets = templateRuleSets
 	}
-
-	applyKiteRules(baseDoc, effectiveOpts)
-	applyLocalOverrides(baseDoc, opts)
-
-	return marshalConfig(baseDoc)
+	return effectiveOpts
 }
 
 func extractTemplateRuleSets(doc map[string]any) []map[string]any {
@@ -206,18 +213,13 @@ func extractTemplateRuleSets(doc map[string]any) []map[string]any {
 
 func loadTemplateBytes(platform string) ([]byte, error) {
 	normalized := strings.ToLower(strings.TrimSpace(platform))
-	var path string
 	switch normalized {
-	case "darwin":
-		path = "templates/macos-tun.json"
-	case "windows":
-		path = "templates/windows-tun.json"
-	case "linux":
-		path = "templates/linux-tun.json"
+	case "darwin", "windows", "linux":
 	default:
 		return nil, fmt.Errorf("load template for platform %q: %w", platform, ErrUnsupportedPlatform)
 	}
 
+	const path = "templates/tun.json"
 	data, err := templateFS.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read embedded template %s: %w", path, err)
@@ -370,7 +372,34 @@ func stripTUNFromRule(rule map[string]any, tunTags map[string]struct{}) bool {
 	}
 }
 
-func ensureNativeTUNInbound(doc map[string]any) {
+func isLinuxPlatform(platform string) bool {
+	return strings.EqualFold(strings.TrimSpace(platform), "linux")
+}
+
+// applyPlatformTUNDefaults 按目标平台调整 tun-in 默认行为。
+// Linux 下必须启用 auto_redirect：sing-tun 的 nftables 链会先放行 route_exclude_address、
+// 再劫持 dport 53 DNS，最后用自动收集的 local_address_set 放行局域网直连路由，
+// 既解决策略路由 table 2022 吞掉入站回包（如 ping/SSH）的问题，又不破坏对网关 53 端口的 DNS 劫持。
+func applyPlatformTUNDefaults(doc map[string]any, platform string) {
+	inbounds, ok := doc["inbounds"].([]any)
+	if !ok {
+		return
+	}
+	linux := isLinuxPlatform(platform)
+	for _, item := range inbounds {
+		obj, ok := item.(map[string]any)
+		if !ok || !isTUNInbound(obj) {
+			continue
+		}
+		if linux {
+			obj["auto_redirect"] = true
+		} else {
+			delete(obj, "auto_redirect")
+		}
+	}
+}
+
+func ensureNativeTUNInbound(doc map[string]any, platform string) {
 	inbounds, _ := doc["inbounds"].([]any)
 	for _, item := range inbounds {
 		obj, ok := item.(map[string]any)
@@ -387,6 +416,9 @@ func ensureNativeTUNInbound(doc map[string]any) {
 		"strict_route":          false,
 		"stack":                 "mixed",
 		"route_exclude_address": []any{"100.64.0.0/10", "fd7a:115c:a1e0::/48"},
+	}
+	if isLinuxPlatform(platform) {
+		defaultTUN["auto_redirect"] = true
 	}
 	doc["inbounds"] = append(inbounds, defaultTUN)
 }
