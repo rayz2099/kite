@@ -70,6 +70,7 @@ type Subscription struct {
 	SourceKind     string    `json:"sourceKind"`
 	Format         string    `json:"format"`
 	UseProxy       bool      `json:"useProxy"`
+	UseKiteRules   *bool     `json:"useKiteRules,omitempty"`
 	ExcludePattern string    `json:"excludePattern,omitempty"`
 	NodeCount      int       `json:"nodeCount"`
 	UploadBytes    int64     `json:"uploadBytes,omitempty"`
@@ -78,6 +79,14 @@ type Subscription struct {
 	ExpireUnix     int64     `json:"expireUnix,omitempty"`
 	UpdatedAt      time.Time `json:"updatedAt"`
 	LastError      string    `json:"lastError,omitempty"`
+}
+
+// UsesKiteRules 返回该订阅是否由 Kite 接管分流规则与分流 DNS；未显式设置时非原生 sing-box 订阅默认启用。
+func (s Subscription) UsesKiteRules() bool {
+	if s.UseKiteRules != nil {
+		return *s.UseKiteRules
+	}
+	return strings.ToLower(strings.TrimSpace(s.Format)) != "sing-box"
 }
 
 // SubscriptionUserInfo 描述机场响应头返回的流量配额与到期时间戳，供 Store 原子持久化更新。
@@ -411,6 +420,35 @@ func (s *Store) SetSubscriptionProxy(id string, useProxy bool) (Subscription, er
 	}
 
 	subs[idx].UseProxy = useProxy
+	if err := s.writeSubscriptionsLocked(subs); err != nil {
+		return Subscription{}, err
+	}
+	return subs[idx], nil
+}
+
+// SetSubscriptionKiteRules 持久化更新指定订阅源是否启用 Kite 内置分流规则与分流 DNS 接管。
+func (s *Store) SetSubscriptionKiteRules(id string, enabled bool) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validateID(id); err != nil {
+		return Subscription{}, err
+	}
+
+	subs, err := s.readSubscriptionsLocked()
+	if err != nil {
+		return Subscription{}, err
+	}
+
+	idx := slices.IndexFunc(subs, func(item Subscription) bool {
+		return item.ID == id
+	})
+	if idx < 0 {
+		return Subscription{}, fmt.Errorf("set subscription kite rules %s: %w", id, ErrNotFound)
+	}
+
+	val := enabled
+	subs[idx].UseKiteRules = &val
 	if err := s.writeSubscriptionsLocked(subs); err != nil {
 		return Subscription{}, err
 	}

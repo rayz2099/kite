@@ -449,3 +449,45 @@ func TestAutoCheckUpdateSettingsAndCaching(t *testing.T) {
 		t.Fatalf("unexpected cached LatestUpdate: %+v", stAfter.LatestUpdate)
 	}
 }
+
+func TestParseLatestAtomReleaseIgnoresNonSemverTags(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		tags      []string
+		wantFound bool
+		wantTag   string
+	}{
+		{
+			name:      "rulesets-latest mixed with semver releases",
+			tags:      []string{"rulesets-latest", "v0.0.2-alpha.5", "v0.0.2-alpha.4"},
+			wantFound: true,
+			wantTag:   "v0.0.2-alpha.5",
+		},
+		{
+			name:      "only non-semver rolling tags",
+			tags:      []string{"rulesets-latest", "nightly"},
+			wantFound: false,
+			wantTag:   "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			feed := buildAtomFeedXML("https://github.com/rayz2099/kite", tc.tags...)
+			rel, found, err := parseLatestAtomRelease([]byte(feed))
+			if err != nil {
+				t.Fatalf("parseLatestAtomRelease: %v", err)
+			}
+			if found != tc.wantFound {
+				t.Fatalf("found = %v, want %v (rel=%+v)", found, tc.wantFound, rel)
+			}
+			if rel.tag != tc.wantTag {
+				t.Fatalf("rel.tag = %q, want %q", rel.tag, tc.wantTag)
+			}
+		})
+	}
+}

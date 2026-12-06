@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -45,6 +45,7 @@ interface SettingsPageProps {
   settings: Settings;
   core: CoreStatus;
   busyAction: string | null;
+  highlightHelper?: number;
   updateInfo: UpdateInfo | null;
   updateError: string | null;
   checkingUpdate: boolean;
@@ -82,6 +83,7 @@ export function SettingsPage({
   settings,
   core,
   busyAction,
+  highlightHelper,
   updateInfo,
   updateError,
   checkingUpdate,
@@ -102,10 +104,33 @@ export function SettingsPage({
   const [logSource, setLogSource] = useState<LogSource>("gui");
   const [logLines, setLogLines] = useState<string[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [helperHighlighted, setHelperHighlighted] = useState(false);
+  const helperRowRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setPortDraft(String(settings.mixedPort || 1088));
   }, [settings.mixedPort]);
+
+  /** 收到引导信号后平滑滚动到后台服务行并施加 2 秒高亮，便于用户直接点击安装。 */
+  useEffect(() => {
+    if (!highlightHelper) {
+      return;
+    }
+    setHelperHighlighted(true);
+    const frameId = requestAnimationFrame(() => {
+      helperRowRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+    const timerId = window.setTimeout(() => {
+      setHelperHighlighted(false);
+    }, 2000);
+    return () => {
+      cancelAnimationFrame(frameId);
+      window.clearTimeout(timerId);
+    };
+  }, [highlightHelper]);
 
   const helperReady = core.helperInstalled && core.helperRunning;
   const isSettingsBusy = busyAction === "settings";
@@ -241,7 +266,7 @@ export function SettingsPage({
             </div>
             <GlassSwitch
               checked={core.tunEnabled}
-              disabled={busyAction === "tun" || !helperReady}
+              disabled={busyAction !== null}
               label={t("settings.tun")}
               onChange={onToggleTUN}
             />
@@ -369,7 +394,12 @@ export function SettingsPage({
         <h2 className="meta-label px-1">{t("settings.groupDiagnostics")}</h2>
         <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
           {/* Helper 状态与安装/卸载 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div
+            ref={helperRowRef}
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-t-2xl px-4 py-3 transition-shadow duration-300 ${
+              helperHighlighted ? "ring-2 ring-amber-400/70" : ""
+            }`}
+          >
             <div className="flex items-center gap-2.5 text-[13px] font-medium">
               {helperReady ? (
                 <ShieldCheck className="h-4 w-4 text-emerald-500" />

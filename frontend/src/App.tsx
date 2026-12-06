@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, X } from "lucide-react";
 import {
   addSubscription,
   applySubscription,
@@ -16,6 +16,7 @@ import {
   refreshSubscription,
   selectOutbound,
   setMode,
+  setSubscriptionKiteRules,
   setSubscriptionProxy,
   setSystemProxyEnabled,
   startCore,
@@ -37,10 +38,11 @@ import {
   type UpdateSubscriptionInput,
 } from "./api/kite";
 import { AppShell, type NavTab } from "./components/AppShell";
-import { normalizeLocalePref, useI18n } from "./i18n";
+import { normalizeLocalePref, useI18n, type MessageKey } from "./i18n";
 import { ActivityPage } from "./pages/ActivityPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { PoliciesPage } from "./pages/PoliciesPage";
+import { RulesPage } from "./pages/RulesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 
@@ -103,6 +105,8 @@ export function App() {
   const [settings, setSettings] = useState<Settings>(INITIAL_SETTINGS);
   const [latencies, setLatencies] = useState<Record<string, number>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [guideMsgKey, setGuideMsgKey] = useState<MessageKey | null>(null);
+  const [highlightHelper, setHighlightHelper] = useState(0);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [testingGroups, setTestingGroups] = useState<Record<string, boolean>>(
     {},
@@ -114,7 +118,10 @@ export function App() {
   const [selectingKey, setSelectingKey] = useState<string | null>(null);
   const [addingSub, setAddingSub] = useState(false);
   const [busySubAction, setBusySubAction] = useState<
-    Record<string, "refresh" | "apply" | "delete" | "proxy" | undefined>
+    Record<
+      string,
+      "refresh" | "apply" | "delete" | "proxy" | "kiteRules" | undefined
+    >
   >({});
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -141,6 +148,9 @@ export function App() {
     setState({ ...nextState, subscriptions });
     if (nextState.latestUpdate) {
       setUpdateInfo(nextState.latestUpdate);
+    }
+    if (nextState.core.helperRunning) {
+      setGuideMsgKey(null);
     }
     setSettings((prev) => ({
       ...prev,
@@ -182,6 +192,9 @@ export function App() {
         return merged;
       });
       setErrorMsg(null);
+      if (nextState.core.helperRunning) {
+        setGuideMsgKey(null);
+      }
     } catch (err) {
       setErrorMsg(toErrorMessage(err));
     }
@@ -250,9 +263,36 @@ export function App() {
     }
   }
 
+  /** 后台服务未运行时跳转设置页并高亮 Helper 安装区，避免点击 TUN 或启动按钮无反馈。 */
+  function guideToHelperInstall() {
+    setErrorMsg(null);
+    setGuideMsgKey("banner.helperGuideTun");
+    setActiveTab("settings");
+    setHighlightHelper((n) => n + 1);
+  }
+
+  /** 切换 TUN 模式前先校验后台服务状态，未就绪时自动引导安装。 */
+  function handleToggleTUN(enabled: boolean) {
+    if (!state.core.helperRunning) {
+      guideToHelperInstall();
+      return;
+    }
+    void runCoreAction("tun", () => toggleTUN(enabled));
+  }
+
+  /** 启动代理内核前先校验后台服务状态，未就绪时自动引导安装。 */
+  function handleStartCore() {
+    if (!state.core.helperRunning) {
+      guideToHelperInstall();
+      return;
+    }
+    void runCoreAction("start", startCore);
+  }
+
   async function handleInstallHelper() {
     setBusyAction("helper");
     setErrorMsg(null);
+    setGuideMsgKey(null);
     try {
       await installHelper();
       await syncAll();
@@ -418,6 +458,22 @@ export function App() {
     }
   }
 
+  async function handleToggleSubscriptionKiteRules(
+    id: string,
+    enabled: boolean,
+  ) {
+    setBusySubAction((prev) => ({ ...prev, [id]: "kiteRules" }));
+    setErrorMsg(null);
+    try {
+      await setSubscriptionKiteRules(id, enabled);
+      await refreshState();
+    } catch (err) {
+      setErrorMsg(toErrorMessage(err));
+    } finally {
+      setBusySubAction((prev) => ({ ...prev, [id]: undefined }));
+    }
+  }
+
   async function handleCheckUpdate(useProxy: boolean) {
     setCheckingUpdate(true);
     setErrorMsg(null);
@@ -490,11 +546,27 @@ export function App() {
       onToggleSystemProxy={(enabled) =>
         void runCoreAction("systemProxy", () => setSystemProxyEnabled(enabled))
       }
-      onToggleTUN={(enabled) =>
-        void runCoreAction("tun", () => toggleTUN(enabled))
-      }
+      onToggleTUN={handleToggleTUN}
       onInstallHelper={() => void handleInstallHelper()}
     >
+      {guideMsgKey && (
+        <div className="glass-card mb-4 flex items-start justify-between gap-3 rounded-2xl border-amber-500/35 px-3.5 py-2.5 text-[12px] text-amber-700 dark:text-amber-300">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{t(guideMsgKey)}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGuideMsgKey(null)}
+            aria-label={t("common.dismiss")}
+            title={t("common.dismiss")}
+            className="shrink-0 rounded-full p-0.5 text-amber-500 hover:bg-amber-500/10"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {errorMsg && (
         <div className="glass-card mb-4 flex items-start justify-between gap-3 rounded-2xl border-rose-500/35 px-3.5 py-2.5 text-[12px] text-rose-700 dark:text-rose-300">
           <div className="flex items-start gap-2">
@@ -540,11 +612,9 @@ export function App() {
           activeSub={activeSub}
           totalNodes={totalNodes}
           busyAction={busyAction}
-          onStartCore={() => void runCoreAction("start", startCore)}
+          onStartCore={handleStartCore}
           onStopCore={() => void runCoreAction("stop", stopCore)}
-          onToggleTUN={(enabled) =>
-            void runCoreAction("tun", () => toggleTUN(enabled))
-          }
+          onToggleTUN={handleToggleTUN}
           onToggleSystemProxy={(enabled) =>
             void runCoreAction("systemProxy", () =>
               setSystemProxyEnabled(enabled),
@@ -575,6 +645,8 @@ export function App() {
         />
       )}
 
+      {activeTab === "rules" && <RulesPage onError={setErrorMsg} />}
+
       {activeTab === "sources" && (
         <SourcesPage
           subscriptions={state.subscriptions}
@@ -588,6 +660,9 @@ export function App() {
           onToggleProxy={(id, useProxy) =>
             void handleToggleSubscriptionProxy(id, useProxy)
           }
+          onToggleKiteRules={(id, enabled) =>
+            void handleToggleSubscriptionKiteRules(id, enabled)
+          }
           onApply={(id) => void handleApplySubscription(id)}
           onDelete={(id) => void handleDeleteSubscription(id)}
         />
@@ -598,13 +673,12 @@ export function App() {
           settings={settings}
           core={state.core}
           busyAction={busyAction}
+          highlightHelper={highlightHelper}
           updateInfo={updateInfo}
           updateError={updateError}
           checkingUpdate={checkingUpdate}
           onUpdateSettings={handleUpdateSettings}
-          onToggleTUN={(enabled) =>
-            void runCoreAction("tun", () => toggleTUN(enabled))
-          }
+          onToggleTUN={handleToggleTUN}
           onToggleSystemProxy={(enabled) =>
             void runCoreAction("systemProxy", () =>
               setSystemProxyEnabled(enabled),

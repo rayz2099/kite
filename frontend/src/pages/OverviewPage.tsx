@@ -61,7 +61,6 @@ export function OverviewPage({
   const { t } = useI18n();
   const helperReady = core.helperInstalled && core.helperRunning;
   const isCoreBusy = busyAction === "start" || busyAction === "stop";
-  const isTunBusy = busyAction === "tun";
   const isSysProxyBusy = busyAction === "systemProxy";
   const isHelperBusy = busyAction === "helper";
 
@@ -87,7 +86,7 @@ export function OverviewPage({
 
         <button
           type="button"
-          disabled={isCoreBusy || !helperReady}
+          disabled={busyAction !== null}
           onClick={core.running ? onStopCore : onStartCore}
           className={`tactile inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
             core.running
@@ -203,7 +202,7 @@ export function OverviewPage({
             </div>
             <GlassSwitch
               checked={core.tunEnabled}
-              disabled={isTunBusy || !helperReady}
+              disabled={busyAction !== null}
               label={t("overview.tunTitle")}
               onChange={onToggleTUN}
             />

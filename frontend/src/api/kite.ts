@@ -2,11 +2,23 @@ import {
   KiteService,
   type ActivitySnapshot,
   type AppState,
+  type Config as RuleSetConfig,
   type ConnectionSummary,
   type CoreStatus,
+  type CustomRule,
+  type CustomRuleSet,
+  type DnsConfig,
+  type HostEntry,
+  type ItemStatus,
   type PolicyGroup,
+  type Presets,
+  type RuleConfig,
+  type RuleSetState,
+  type RuleSetSyncSummary,
   type Settings,
   type SubscriptionItem,
+  type SyncItemResult,
+  type SyncResult,
   type TrafficBucket,
   type UpdateInfo,
   type UpdateSettingsRequest,
@@ -16,6 +28,15 @@ export type OutboundMode = "rule" | "global" | "direct";
 export type ThemePref = "system" | "light" | "dark";
 export type LogLevel = "error" | "info" | "debug";
 export type LogSource = "gui" | "helper";
+export type RuleMatchType =
+  | "domain"
+  | "domain_suffix"
+  | "domain_keyword"
+  | "ip_cidr"
+  | "process_name";
+export type RuleAction = "proxy" | "direct" | "reject";
+export type RuleSetFormat = "binary" | "source";
+export type DNSStrategy = "prefer_ipv4" | "ipv4_only" | "prefer_ipv6";
 
 export type SubscriptionFormat =
   | "auto"
@@ -29,9 +50,21 @@ export type {
   AppState,
   ConnectionSummary,
   CoreStatus,
+  CustomRule,
+  CustomRuleSet,
+  DnsConfig,
+  HostEntry,
+  ItemStatus,
   PolicyGroup,
+  Presets,
+  RuleConfig,
+  RuleSetConfig,
+  RuleSetState,
+  RuleSetSyncSummary,
   Settings,
   SubscriptionItem,
+  SyncItemResult,
+  SyncResult,
   TrafficBucket,
   UpdateInfo,
   UpdateSettingsRequest,
@@ -230,4 +263,71 @@ export async function installUpdate(useProxy: boolean): Promise<void> {
 /** 使用系统默认浏览器打开官方 GitHub Release 页面。 */
 export async function openReleaseURL(rawURL: string): Promise<void> {
   return KiteService.openReleaseURL(rawURL);
+}
+
+/** 读取 Kite 分流规则预设与自定义规则配置。 */
+export async function getRuleConfig(): Promise<RuleConfig> {
+  return KiteService.getRuleConfig();
+}
+
+/** 保存 Kite 分流规则配置并在运行中按需热重载。 */
+export async function updateRuleConfig(cfg: RuleConfig): Promise<RuleConfig> {
+  return KiteService.updateRuleConfig(cfg);
+}
+
+/** 将 Kite 分流规则配置恢复为内置默认值。 */
+export async function resetRuleConfig(): Promise<RuleConfig> {
+  return KiteService.resetRuleConfig();
+}
+
+/** 读取 Kite 分流 DNS 配置。 */
+export async function getDNSConfig(): Promise<DnsConfig> {
+  return KiteService.getDNSConfig();
+}
+
+/** 保存 Kite 分流 DNS 配置并在运行中按需热重载。 */
+export async function updateDNSConfig(cfg: DnsConfig): Promise<DnsConfig> {
+  return KiteService.updateDNSConfig(cfg);
+}
+
+/** 将 Kite 分流 DNS 配置恢复为内置默认值。 */
+export async function resetDNSConfig(): Promise<DnsConfig> {
+  return KiteService.resetDNSConfig();
+}
+
+/** 读取规则集同步配置与本地缓存状态列表。 */
+export async function getRuleSetState(): Promise<RuleSetState> {
+  return KiteService.getRuleSetState();
+}
+
+/** 更新规则集自动同步配置并返回最新状态。 */
+export async function updateRuleSetConfig(
+  cfg: RuleSetConfig,
+): Promise<RuleSetState> {
+  return KiteService.updateRuleSetConfig(cfg);
+}
+
+/** 立即同步全部内置与已启用的远程自定义规则集。 */
+export async function syncRuleSets(): Promise<RuleSetSyncSummary> {
+  return KiteService.syncRuleSets();
+}
+
+/** 新增自定义规则集并返回最新规则集状态。 */
+export async function addCustomRuleSet(
+  cs: CustomRuleSet,
+): Promise<RuleSetState> {
+  return KiteService.addCustomRuleSet(cs);
+}
+
+/** 删除指定 Tag 的自定义规则集并返回最新规则集状态。 */
+export async function deleteCustomRuleSet(tag: string): Promise<RuleSetState> {
+  return KiteService.deleteCustomRuleSet(tag);
+}
+
+/** 切换指定订阅源是否由 Kite 接管分流规则与分流 DNS。 */
+export async function setSubscriptionKiteRules(
+  id: string,
+  enabled: boolean,
+): Promise<SubscriptionItem> {
+  return KiteService.setSubscriptionKiteRules(id, enabled);
 }

@@ -156,4 +156,20 @@ func TestDefaultLogPaths(t *testing.T) {
 	if !strings.HasSuffix(winHelper, filepath.Join("Kite", "logs", "kite-helper.log")) {
 		t.Fatalf("windows helper path = %q, expected Kite/logs/kite-helper.log suffix", winHelper)
 	}
+
+	linuxHelper, err := defaultLogPath("linux", true)
+	if err != nil {
+		t.Fatalf("defaultLogPath(linux, helper) unexpected error: %v", err)
+	}
+	if linuxHelper != "/var/log/kite/kite-helper.log" {
+		t.Fatalf("linux helper path = %q, want /var/log/kite/kite-helper.log", linuxHelper)
+	}
+
+	linuxGUI, err := defaultLogPath("linux", false)
+	if err != nil {
+		t.Fatalf("defaultLogPath(linux, gui) unexpected error: %v", err)
+	}
+	if !strings.HasSuffix(linuxGUI, filepath.Join("kite", "logs", "kite.log")) {
+		t.Fatalf("linux gui path = %q, expected kite/logs/kite.log suffix", linuxGUI)
+	}
 }

@@ -89,7 +89,8 @@ func (s *KiteService) AddSubscription(
 	}
 
 	// Draft 与 Applied 始终持久化包含完整 tun-in 的 canonical 配置，运行时再按 TUN 开关派生。
-	configJSON, err := s.synthesizeParsed(parsed, true)
+	useKiteRules := parsed.Format != subscription.FormatSingBox
+	configJSON, err := s.synthesizeParsed(parsed, true, useKiteRules)
 	if err != nil {
 		return SubscriptionItem{}, err
 	}
@@ -157,7 +158,7 @@ func (s *KiteService) UpdateSubscription(
 		return SubscriptionItem{}, fmt.Errorf("validate exclude pattern: %w", err)
 	}
 
-	_, st, err := s.findSubscription(trimmedID)
+	existingSub, st, err := s.findSubscription(trimmedID)
 	if err != nil {
 		return SubscriptionItem{}, err
 	}
@@ -179,7 +180,9 @@ func (s *KiteService) UpdateSubscription(
 		}
 
 		// 本地文件编辑后立即生成 canonical Draft，保持与 AddSubscription 一致且不中断运行中的 Core。
-		configJSON, synthErr := s.synthesizeParsed(parsed, true)
+		nextSub := existingSub
+		nextSub.Format = string(parsed.Format)
+		configJSON, synthErr := s.synthesizeParsed(parsed, true, nextSub.UsesKiteRules())
 		if synthErr != nil {
 			return SubscriptionItem{}, synthErr
 		}
@@ -250,6 +253,27 @@ func (s *KiteService) SetSubscriptionProxy(_ context.Context, id string, useProx
 	updated, err := s.store.SetSubscriptionProxy(id, useProxy)
 	if err != nil {
 		return SubscriptionItem{}, fmt.Errorf("set subscription proxy: %w", err)
+	}
+
+	s.notifyStateChanged()
+	return s.toSubscriptionItem(updated, st.ActiveProfileID), nil
+}
+
+// SetSubscriptionKiteRules 切换指定订阅源是否由 Kite 接管分流规则与分流 DNS；若为当前激活订阅且 Core 正在运行，则热重载生效。
+func (s *KiteService) SetSubscriptionKiteRules(ctx context.Context, id string, enabled bool) (SubscriptionItem, error) {
+	st, err := s.store.State()
+	if err != nil {
+		return SubscriptionItem{}, fmt.Errorf("read profile state: %w", err)
+	}
+	updated, err := s.store.SetSubscriptionKiteRules(id, enabled)
+	if err != nil {
+		return SubscriptionItem{}, fmt.Errorf("set subscription kite rules: %w", err)
+	}
+
+	if st.ActiveProfileID == updated.ID {
+		if err := s.reloadActiveProfileIfRunning(ctx); err != nil {
+			return SubscriptionItem{}, err
+		}
 	}
 
 	s.notifyStateChanged()
@@ -336,7 +360,7 @@ func (s *KiteService) RefreshSubscription(ctx context.Context, id string, usePro
 	}
 
 	// 刷新 Draft 保持完整 canonical 配置，避免在 TUN 关闭状态下丢失原始 tun-in 定义。
-	configJSON, err := s.synthesizeParsed(parsed, true)
+	configJSON, err := s.synthesizeParsed(parsed, true, sub.UsesKiteRules())
 	if err != nil {
 		_, _ = s.store.UpdateSubscriptionMeta(sub.ID, sub.NodeCount, sub.UpdatedAt, err.Error())
 		return SubscriptionItem{}, err
@@ -387,6 +411,7 @@ func (s *KiteService) ApplySubscription(ctx context.Context, id string) (CoreSta
 		return CoreStatus{}, fmt.Errorf("read applied profile: %w", err)
 	}
 
+	st.ActiveProfileID = id
 	runtimeConfig, err := s.deriveRuntimeConfig(canonicalBytes, st)
 	if err != nil {
 		return CoreStatus{}, err
@@ -446,6 +471,7 @@ func (s *KiteService) toSubscriptionItem(sub profile.Subscription, activeID stri
 		SourceKind:     sub.SourceKind,
 		Format:         sub.Format,
 		UseProxy:       sub.UseProxy,
+		UseKiteRules:   sub.UsesKiteRules(),
 		ExcludePattern: sub.ExcludePattern,
 		NodeCount:      sub.NodeCount,
 		UploadBytes:    sub.UploadBytes,

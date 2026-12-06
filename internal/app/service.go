@@ -14,10 +14,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rayz2099/kite/internal/dns"
 	"github.com/rayz2099/kite/internal/helper"
 	"github.com/rayz2099/kite/internal/ipc"
 	"github.com/rayz2099/kite/internal/logging"
 	"github.com/rayz2099/kite/internal/profile"
+	"github.com/rayz2099/kite/internal/rule"
+	"github.com/rayz2099/kite/internal/ruleset"
 	"github.com/rayz2099/kite/internal/subscription"
 )
 
@@ -46,9 +49,12 @@ var (
 
 // Config 定义 KiteService 所需的显式依赖，便于生产注入与测试隔离。
 type Config struct {
-	IPCClient     *ipc.Client
-	Store         *profile.Store
-	Fetcher       *subscription.Fetcher
+	IPCClient        *ipc.Client
+	Store            *profile.Store
+	RuleStore        *rule.Store
+	DNSStore         *dns.Store
+	RuleSetManager   *ruleset.Manager
+	Fetcher          *subscription.Fetcher
 	Logger        *slog.Logger
 	Platform      string
 	Version       string
@@ -72,6 +78,9 @@ type Config struct {
 type KiteService struct {
 	ipc              *ipc.Client
 	store            *profile.Store
+	ruleStore        *rule.Store
+	dnsStore         *dns.Store
+	ruleSetMgr       *ruleset.Manager
 	fetcher          *subscription.Fetcher
 	logger           *slog.Logger
 	platform         string
@@ -156,10 +165,39 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 		logDir = filepath.Dir(guiLogPath)
 	}
 
+	dataDir := cfg.Store.DataDir()
+	ruleStore := cfg.RuleStore
+	if ruleStore == nil {
+		var err error
+		ruleStore, err = rule.NewStore(dataDir)
+		if err != nil {
+			return nil, fmt.Errorf("init rule store: %w", err)
+		}
+	}
+	dnsStore := cfg.DNSStore
+	if dnsStore == nil {
+		var err error
+		dnsStore, err = dns.NewStore(dataDir)
+		if err != nil {
+			return nil, fmt.Errorf("init dns store: %w", err)
+		}
+	}
+	ruleSetMgr := cfg.RuleSetManager
+	if ruleSetMgr == nil {
+		var err error
+		ruleSetMgr, err = ruleset.NewManager(dataDir, fetcher, logger)
+		if err != nil {
+			return nil, fmt.Errorf("init ruleset manager: %w", err)
+		}
+	}
+
 	return &KiteService{
-		ipc:           cfg.IPCClient,
-		store:         cfg.Store,
-		fetcher:       fetcher,
+		ipc:              cfg.IPCClient,
+		store:            cfg.Store,
+		ruleStore:        ruleStore,
+		dnsStore:         dnsStore,
+		ruleSetMgr:       ruleSetMgr,
+		fetcher:          fetcher,
 		logger:        logger,
 		platform:      platform,
 		version:       version,
@@ -514,7 +552,7 @@ func (s *KiteService) syncModeToHelper(ctx context.Context, mode string) error {
 	return nil
 }
 
-func (s *KiteService) synthesizeParsed(parsed *subscription.ParseResult, tunEnabled bool) ([]byte, error) {
+func (s *KiteService) synthesizeParsed(parsed *subscription.ParseResult, tunEnabled, useKiteRules bool) ([]byte, error) {
 	dataDir, err := s.ensureDataDir()
 	if err != nil {
 		return nil, err
@@ -531,6 +569,11 @@ func (s *KiteService) synthesizeParsed(parsed *subscription.ParseResult, tunEnab
 		Nodes:        parsed.Nodes,
 		NativeConfig: parsed.NativeConfig,
 	}
+	if useKiteRules {
+		if err := s.attachKiteRuleInputs(&opts); err != nil {
+			return nil, err
+		}
+	}
 	data, err := profile.Synthesize(opts)
 	if err != nil {
 		return nil, fmt.Errorf("synthesize profile: %w", err)
@@ -538,7 +581,7 @@ func (s *KiteService) synthesizeParsed(parsed *subscription.ParseResult, tunEnab
 	return data, nil
 }
 
-// deriveRuntimeConfig 基于 canonical Applied 配置按当前本地设置（TUN、系统代理、端口、模式与数据目录）派生发往 Helper 的运行时配置。
+// deriveRuntimeConfig 基于 canonical Applied 配置按当前本地设置（TUN、系统代理、端口、模式、数据目录与 Kite 分流规则）派生发往 Helper 的运行时配置。
 func (s *KiteService) deriveRuntimeConfig(canonical []byte, st profile.State) ([]byte, error) {
 	dataDir, err := s.ensureDataDir()
 	if err != nil {
@@ -553,6 +596,11 @@ func (s *KiteService) deriveRuntimeConfig(canonical []byte, st profile.State) ([
 		Mode:               st.Mode,
 		DataDir:            dataDir,
 		NativeConfig:       canonical,
+	}
+	if s.subscriptionUsesKiteRules(st.ActiveProfileID) {
+		if err := s.attachKiteRuleInputs(&opts); err != nil {
+			return nil, err
+		}
 	}
 	data, err := profile.Synthesize(opts)
 	if err != nil {

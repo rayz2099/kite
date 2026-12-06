@@ -1,5 +1,7 @@
 package app
 
+import "github.com/rayz2099/kite/internal/ruleset"
+
 // CoreStatus 描述 Core 与特权 Helper 的聚合运行态，供前端与原生托盘同步展示。
 type CoreStatus struct {
 	Running            bool   `json:"running"`
@@ -30,6 +32,7 @@ type SubscriptionItem struct {
 	SourceKind     string `json:"sourceKind"`
 	Format         string `json:"format"`
 	UseProxy       bool   `json:"useProxy"`
+	UseKiteRules   bool   `json:"useKiteRules"`
 	ExcludePattern string `json:"excludePattern,omitempty"`
 	NodeCount      int    `json:"nodeCount"`
 	UploadBytes    int64  `json:"uploadBytes"`
@@ -142,4 +145,16 @@ type UpdateInfo struct {
 	AssetURL       string `json:"assetUrl"`
 	AssetSize      int64  `json:"assetSize"`
 	ChecksumURL    string `json:"checksumUrl"`
+}
+
+// RuleSetState 聚合规则集同步配置与各条规则集的本地缓存状态，供前端规则集管理页展示。
+type RuleSetState struct {
+	Config ruleset.Config       `json:"config"`
+	Items  []ruleset.ItemStatus `json:"items"`
+}
+
+// RuleSetSyncSummary 汇总手动触发规则集同步的逐项结果与同步后最新状态。
+type RuleSetSyncSummary struct {
+	Result ruleset.SyncResult `json:"result"`
+	State  RuleSetState       `json:"state"`
 }

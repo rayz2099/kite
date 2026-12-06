@@ -173,6 +173,12 @@ func run(args []string) error {
 			svc.StartUpdateScheduler(appCtx)
 		}()
 
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			svc.StartRuleSetScheduler(appCtx)
+		}()
+
 		if initialState.AutoStartProxy && initialState.ActiveProfileID != "" {
 			bgWG.Add(1)
 			go func() {
@@ -214,6 +220,7 @@ func run(args []string) error {
 	return nil
 }
 
+// buildMainWindowOptions 按宿主平台配置主窗口材质与透明策略，避免无系统毛玻璃的 Linux 桌面出现整窗透视。
 func buildMainWindowOptions() mygo.WindowOptions {
 	opts := mygo.WindowOptions{
 		Title:          appName,
@@ -223,17 +230,23 @@ func buildMainWindowOptions() mygo.WindowOptions {
 		MinWidth:       minWidth,
 		MinHeight:      minHeight,
 		StateKey:       "main",
-		Vibrancy:       mygo.VibrancyGlass,
-		Transparent:    true,
 		TitleBarStyle:  mygo.TitleBarHiddenInset,
 		TitleBarHeight: 48,
 	}
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "darwin":
+		opts.Vibrancy = mygo.VibrancyGlass
+		opts.Transparent = true
+		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 18}
+	case "windows":
 		// Windows 11 下 DWM Mica 材质比 Acrylic+Transparent 更稳定，可避免 WebView2 重绘闪烁。
 		opts.Vibrancy = mygo.VibrancyMica
 		opts.Transparent = false
-	} else {
-		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 18}
+	default:
+		// Linux WebKitGTK 无系统毛玻璃材质，关闭透明并指定明暗底色，避免透视桌面与首屏闪烁。
+		opts.Vibrancy = mygo.VibrancyNone
+		opts.Transparent = false
+		opts.BackgroundColor = "light-dark(#f2f4f8, #16181d)"
 	}
 	return opts
 }

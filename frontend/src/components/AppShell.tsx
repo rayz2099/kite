@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   GitFork,
   LayoutGrid,
+  ListFilter,
   Loader2,
   RefreshCw,
   Rss,
@@ -17,6 +18,7 @@ export type NavTab =
   | "activity"
   | "overview"
   | "policies"
+  | "rules"
   | "sources"
   | "settings";
 
@@ -42,6 +44,7 @@ interface NavItem {
 
 const PROXY_NAV_ITEMS: NavItem[] = [
   { id: "policies", labelKey: "nav.policies", icon: GitFork },
+  { id: "rules", labelKey: "nav.rules", icon: ListFilter },
   { id: "sources", labelKey: "nav.sources", icon: Rss },
 ];
 
@@ -62,6 +65,11 @@ export function AppShell({
   const { t } = useI18n();
   const isWindows =
     typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+  const isLinux =
+    typeof navigator !== "undefined" &&
+    /Linux/i.test(navigator.userAgent) &&
+    !/Android/i.test(navigator.userAgent);
+  const compactSidebarTop = isWindows || isLinux;
   const helperReady = core.helperInstalled && core.helperRunning;
   const isTunBusy = busyAction === "tun";
   const isSysProxyBusy = busyAction === "systemProxy";
@@ -97,8 +105,8 @@ export function AppShell({
     <div className="flex h-full w-full overflow-hidden bg-transparent text-[var(--text-primary)]">
       {/* 左侧 Surge macOS 风格毛玻璃侧边栏 */}
       <aside className="glass-sidebar flex w-[200px] shrink-0 flex-col">
-        {/* macOS 顶部预留红绿灯安全区；Windows 无左侧红绿灯，仅保留紧凑拖拽间距 */}
-        {isWindows ? (
+        {/* macOS 顶部预留红绿灯安全区；Windows / Linux 无左侧红绿灯，仅保留紧凑拖拽间距 */}
+        {compactSidebarTop ? (
           <div className="drag-region shrink-0 pt-3" />
         ) : (
           <div className="drag-region h-12 shrink-0" />
@@ -222,7 +230,7 @@ export function AppShell({
 
             <button
               type="button"
-              disabled={isTunBusy || !helperReady}
+              disabled={busyAction !== null}
               onClick={() => onToggleTUN(!core.tunEnabled)}
               aria-pressed={core.tunEnabled}
               className="tactile glass-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"

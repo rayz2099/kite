@@ -32,6 +32,15 @@ export interface AppState {
   latestUpdate?: UpdateInfo;
 }
 
+/** Config 描述规则集管理器的持久化配置，保存在 <DataDir>/rulesets.json。 */
+export interface Config {
+  autoSync: boolean;
+  syncIntervalHours: number;
+  useProxy: boolean;
+  upstreamBaseUrl: string;
+  custom: CustomRuleSet[];
+}
+
 /** ConnectionSummary 描述单条活跃连接的摘要信息，供前端 Activity 视图展示。 */
 export interface ConnectionSummary {
   id: string;
@@ -59,6 +68,56 @@ export interface CoreStatus {
   lastError?: string;
 }
 
+/** CustomRule 描述用户手工配置的最高优先级路由规则。 */
+export interface CustomRule {
+  id: string;
+  enabled: boolean;
+  matchType: string;
+  value: string;
+  action: string;
+}
+
+/** CustomRuleSet 描述用户自定义的扩展规则集配置。 */
+export interface CustomRuleSet {
+  tag: string;
+  name: string;
+  sourceKind: string;
+  source: string;
+  format: string;
+  action: string;
+  enabled: boolean;
+}
+
+/** Config 描述零配置分流 DNS 引擎的持久化设置，对应本地 dns.json。 */
+export interface DnsConfig {
+  directServer: string;
+  remoteServer: string;
+  strategy: string;
+  hosts: HostEntry[];
+}
+
+/** HostEntry 描述单条用户自定义的静态域名到 IP 映射。 */
+export interface HostEntry {
+  domain: string;
+  ip: string;
+}
+
+/** ItemStatus 汇报单个内置或自定义规则集的缓存状态与元信息，供 UI 展示。 */
+export interface ItemStatus {
+  tag: string;
+  name: string;
+  builtin: boolean;
+  format: string;
+  action: string;
+  enabled: boolean;
+  cached: boolean;
+  localPath: string;
+  sizeBytes: number;
+  updatedAt: string;
+  url: string;
+  sourceKind: string;
+}
+
 /** PolicyGroup 描述单个策略组的选路状态与节点延迟，与前端 PolicyGroup 契约对齐。 */
 export interface PolicyGroup {
   tag: string;
@@ -66,6 +125,33 @@ export interface PolicyGroup {
   now: string;
   all: string[];
   latencies?: Record<string, number>;
+}
+
+/** Presets 控制零配置三层路由引擎的内置场景开关。 */
+export interface Presets {
+  cnDirect: boolean;
+  privateDirect: boolean;
+  blockQuic: boolean;
+  aiProxy: boolean;
+  adBlock: boolean;
+}
+
+/** Config 汇总内置预设开关与用户自定义规则列表，对应本地 rules.json 持久化结构。 */
+export interface RuleConfig {
+  presets: Presets;
+  customRules: CustomRule[];
+}
+
+/** RuleSetState 聚合规则集同步配置与各条规则集的本地缓存状态，供前端规则集管理页展示。 */
+export interface RuleSetState {
+  config: Config;
+  items: ItemStatus[];
+}
+
+/** RuleSetSyncSummary 汇总手动触发规则集同步的逐项结果与同步后最新状态。 */
+export interface RuleSetSyncSummary {
+  result: SyncResult;
+  state: RuleSetState;
 }
 
 /** Settings 描述客户端持久化偏好、开机自启与日志路径信息，供设置页展示与编辑。 */
@@ -96,6 +182,7 @@ export interface SubscriptionItem {
   sourceKind: string;
   format: string;
   useProxy: boolean;
+  useKiteRules: boolean;
   excludePattern?: string;
   nodeCount: number;
   uploadBytes: number;
@@ -106,6 +193,23 @@ export interface SubscriptionItem {
   applied: boolean;
   hasDraft: boolean;
   lastError?: string;
+}
+
+/** SyncItemResult 记录单条规则集在一次同步中的结果与错误详情。 */
+export interface SyncItemResult {
+  tag: string;
+  success: boolean;
+  sizeBytes: number;
+  updatedAt: string;
+  error?: string;
+}
+
+/** SyncResult 汇总一次 SyncAll 调用的逐项结果与整体统计。 */
+export interface SyncResult {
+  items: SyncItemResult[];
+  succeeded: number;
+  failed: number;
+  syncedAt: string;
 }
 
 /** TrafficBucket 描述按进程、域名或策略聚合后的流量统计桶。 */
@@ -156,6 +260,10 @@ export const KiteService = {
   activity(): Promise<ActivitySnapshot> {
     return call("KiteService.Activity");
   },
+  /** AddCustomRuleSet 新增用户自定义规则集并在需要时热重载运行中的 Core。 */
+  addCustomRuleSet(cs: CustomRuleSet): Promise<RuleSetState> {
+    return call("KiteService.AddCustomRuleSet", cs);
+  },
   /** AddSubscription 新增远程 HTTP(S) 或本地文件订阅源，立即读取转换并写入 Draft，全程不中断运行中的 Core。 */
   addSubscription(name: string, rawSource: string, format: string, useProxy: boolean, excludePattern: string): Promise<SubscriptionItem> {
     return call("KiteService.AddSubscription", name, rawSource, format, useProxy, excludePattern);
@@ -164,13 +272,29 @@ export const KiteService = {
   applySubscription(id: string): Promise<CoreStatus> {
     return call("KiteService.ApplySubscription", id);
   },
-  /** CheckUpdate 查询 GitHub Releases 最新版本（含预发布版本）并与当前版本号做 SemVer 对比；支持直连或经由本地代理拉取。 */
+  /** CheckUpdate 查询 GitHub Releases Atom Feed（含预发布版本）并与当前版本号做 SemVer 对比；支持直连或经由本地代理拉取。 */
   checkUpdate(useProxy: boolean): Promise<UpdateInfo> {
     return call("KiteService.CheckUpdate", useProxy);
+  },
+  /** DeleteCustomRuleSet 删除指定 Tag 的自定义规则集及其本地缓存，并在需要时热重载运行中的 Core。 */
+  deleteCustomRuleSet(tag: string): Promise<RuleSetState> {
+    return call("KiteService.DeleteCustomRuleSet", tag);
   },
   /** DeleteSubscription 删除订阅源及其关联的 Draft/Applied 配置。 */
   deleteSubscription(id: string): Promise<void> {
     return call("KiteService.DeleteSubscription", id);
+  },
+  /** GetDNSConfig 读取已持久化的 Kite 分流 DNS 配置，首次启动时返回默认 DoH 上游配置。 */
+  getDNSConfig(): Promise<DnsConfig> {
+    return call("KiteService.GetDNSConfig");
+  },
+  /** GetRuleConfig 读取已持久化的 Kite 分流规则配置，首次启动时返回默认预设。 */
+  getRuleConfig(): Promise<RuleConfig> {
+    return call("KiteService.GetRuleConfig");
+  },
+  /** GetRuleSetState 返回规则集同步配置以及所有内置与自定义规则集的缓存状态。 */
+  getRuleSetState(): Promise<RuleSetState> {
+    return call("KiteService.GetRuleSetState");
   },
   /** GetSettings 读取客户端全部持久化设置、系统登录项状态与日志路径信息。 */
   getSettings(): Promise<Settings> {
@@ -216,6 +340,14 @@ export const KiteService = {
   refreshSubscription(id: string, useProxy: boolean): Promise<SubscriptionItem> {
     return call("KiteService.RefreshSubscription", id, useProxy);
   },
+  /** ResetDNSConfig 将 Kite 分流 DNS 配置恢复为内置默认值，并在需要时热重载运行中的 Core。 */
+  resetDNSConfig(): Promise<DnsConfig> {
+    return call("KiteService.ResetDNSConfig");
+  },
+  /** ResetRuleConfig 将 Kite 分流规则配置恢复为内置默认值，并在需要时热重载运行中的 Core。 */
+  resetRuleConfig(): Promise<RuleConfig> {
+    return call("KiteService.ResetRuleConfig");
+  },
   /** SelectOutbound 将指定 Policy Group 切换至目标 Outbound，并刷新托盘选中态。 */
   selectOutbound(group: string, outbound: string): Promise<void> {
     return call("KiteService.SelectOutbound", group, outbound);
@@ -223,6 +355,10 @@ export const KiteService = {
   /** SetMode 校验并持久化全局 Outbound Mode，若 Core 正在运行则同步下发至 Helper。 */
   setMode(mode: string): Promise<CoreStatus> {
     return call("KiteService.SetMode", mode);
+  },
+  /** SetSubscriptionKiteRules 切换指定订阅源是否由 Kite 接管分流规则与分流 DNS；若为当前激活订阅且 Core 正在运行，则热重载生效。 */
+  setSubscriptionKiteRules(id: string, enabled: boolean): Promise<SubscriptionItem> {
+    return call("KiteService.SetSubscriptionKiteRules", id, enabled);
   },
   /** SetSubscriptionProxy 持久化切换指定订阅源的拉取模式（直连或走本地代理）。 */
   setSubscriptionProxy(id: string, useProxy: boolean): Promise<SubscriptionItem> {
@@ -240,6 +376,10 @@ export const KiteService = {
   startCore(): Promise<CoreStatus> {
     return call("KiteService.StartCore");
   },
+  /** StartRuleSetScheduler 启动规则集后台自动同步调度器，并在 ctx 取消时等待其干净退出。 */
+  startRuleSetScheduler(): Promise<void> {
+    return call("KiteService.StartRuleSetScheduler");
+  },
   /** StartUpdateScheduler 按持久化间隔在后台定期检查新版本并缓存结果，直至 ctx 取消退出。 */
   startUpdateScheduler(): Promise<void> {
     return call("KiteService.StartUpdateScheduler");
@@ -247,6 +387,10 @@ export const KiteService = {
   /** StopCore 请求特权 Helper 停止运行中的 Core。 */
   stopCore(): Promise<CoreStatus> {
     return call("KiteService.StopCore");
+  },
+  /** SyncRuleSets 立即同步所有内置与已启用的远程自定义规则集；仅当配置开启代理且 Core 运行中时经由本地代理拉取，否则直连。 */
+  syncRuleSets(): Promise<RuleSetSyncSummary> {
+    return call("KiteService.SyncRuleSets");
   },
   /** URLTestGroup 对目标 Policy Group 内所有节点执行延迟测速，返回节点到毫秒延迟的映射。 */
   urlTestGroup(group: string): Promise<Record<string, number>> {
@@ -259,6 +403,18 @@ export const KiteService = {
   /** UninstallHelper 触发系统级特权 Helper 卸载流程，并刷新当前运行态。 */
   uninstallHelper(): Promise<void> {
     return call("KiteService.UninstallHelper");
+  },
+  /** UpdateDNSConfig 校验并持久化 Kite 分流 DNS 配置；若 Core 运行中且当前激活订阅启用了 Kite 规则，则自动热重载生效。 */
+  updateDNSConfig(cfg: DnsConfig): Promise<DnsConfig> {
+    return call("KiteService.UpdateDNSConfig", cfg);
+  },
+  /** UpdateRuleConfig 校验并持久化 Kite 分流规则配置；若 Core 运行中且当前激活订阅启用了 Kite 规则，则自动热重载生效。 */
+  updateRuleConfig(cfg: RuleConfig): Promise<RuleConfig> {
+    return call("KiteService.UpdateRuleConfig", cfg);
+  },
+  /** UpdateRuleSetConfig 校验并持久化规则集同步设置，必要时热重载运行中的 Core。 */
+  updateRuleSetConfig(cfg: Config): Promise<RuleSetState> {
+    return call("KiteService.UpdateRuleSetConfig", cfg);
   },
   /** UpdateSettings 校验并持久化客户端设置，按需应用主题、开机自启与日志级别，并在代理参数变更且 Core 运行中时热重载 Core。 */
   updateSettings(req: UpdateSettingsRequest): Promise<Settings> {

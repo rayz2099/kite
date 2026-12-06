@@ -8,15 +8,18 @@ import (
 	"maps"
 	"path/filepath"
 	"strings"
+
+	"github.com/rayz2099/kite/internal/dns"
+	"github.com/rayz2099/kite/internal/rule"
 )
 
 const defaultCacheFileName = "cache.db"
 
-//go:embed templates/macos-tun.json templates/windows-tun.json
+//go:embed templates/macos-tun.json templates/windows-tun.json templates/linux-tun.json
 var templateFS embed.FS
 
 var (
-	// ErrUnsupportedPlatform 表示目标平台不在内置模板支持列表内（仅支持 darwin/windows）。
+	// ErrUnsupportedPlatform 表示目标平台不在内置模板支持列表内（仅支持 darwin/windows/linux）。
 	ErrUnsupportedPlatform = errors.New("unsupported platform")
 	// ErrEmptyNodes 表示模板合成缺少可用出站节点，禁止产出空节点骨架。
 	ErrEmptyNodes = errors.New("no outbound nodes provided")
@@ -26,7 +29,7 @@ var (
 
 // SynthOptions 定义 Profile 合成输入，隔离平台模板、本地覆盖设置与订阅节点来源。
 type SynthOptions struct {
-	// Platform 指定目标操作系统模板（"darwin" 或 "windows"）。
+	// Platform 指定目标操作系统模板（"darwin"、"windows" 或 "linux"）。
 	Platform string
 	// TUNEnabled 控制最终配置是否包含 tun-in 虚拟网卡入站。
 	TUNEnabled bool
@@ -44,6 +47,16 @@ type SynthOptions struct {
 	Nodes []map[string]any
 	// NativeConfig 在订阅为原生 sing-box JSON 时传入，跳过模板节点注入而仅应用本地覆盖。
 	NativeConfig []byte
+	// UseKiteRules 为 true 且 RuleConfig/DNSConfig 均非空时，使用 Kite 内置分流规则与分流 DNS 接管配置。
+	UseKiteRules bool
+	// RuleConfig 为 Kite 内置路由规则配置。
+	RuleConfig *rule.Config
+	// DNSConfig 为 Kite 内置分流 DNS 配置。
+	DNSConfig *dns.Config
+	// RuleSets 为 sing-box 1.14+ route.rule_set 条目列表。
+	RuleSets []map[string]any
+	// CustomRuleSetRefs 为自定义规则集及其动作映射列表。
+	CustomRuleSetRefs []rule.CustomRuleSetRef
 }
 
 // Synthesize 将订阅节点与内置平台模板合成为可直接交由 sing-box Core 校验运行的完整 JSON 配置。
@@ -73,6 +86,7 @@ func Synthesize(opts SynthOptions) ([]byte, error) {
 	if !opts.TUNEnabled {
 		stripTUNInbound(doc)
 	}
+	applyKiteRules(doc, opts)
 	applyLocalOverrides(doc, opts)
 
 	return marshalConfig(doc)
@@ -93,6 +107,7 @@ func synthesizeNative(opts SynthOptions) ([]byte, error) {
 	} else {
 		ensureNativeTUNInbound(doc)
 	}
+	applyKiteRules(doc, opts)
 	applyLocalOverrides(doc, opts)
 
 	return marshalConfig(doc)
@@ -106,6 +121,8 @@ func loadTemplateBytes(platform string) ([]byte, error) {
 		path = "templates/macos-tun.json"
 	case "windows":
 		path = "templates/windows-tun.json"
+	case "linux":
+		path = "templates/linux-tun.json"
 	default:
 		return nil, fmt.Errorf("load template for platform %q: %w", platform, ErrUnsupportedPlatform)
 	}
@@ -281,6 +298,185 @@ func ensureNativeTUNInbound(doc map[string]any) {
 		"route_exclude_address": []any{"100.64.0.0/10", "fd7a:115c:a1e0::/48"},
 	}
 	doc["inbounds"] = append(inbounds, defaultTUN)
+}
+
+// applyKiteRules 在启用 Kite 规则接管时，确保必需出站标签存在并用内置引擎替换 dns 与 route 段。
+func applyKiteRules(doc map[string]any, opts SynthOptions) {
+	if !opts.UseKiteRules || opts.RuleConfig == nil || opts.DNSConfig == nil {
+		return
+	}
+
+	ensureKiteOutbounds(doc)
+	normalizeOutboundDomainResolvers(doc)
+
+	dnsOpts := dns.BuildOptions{
+		Config:          *opts.DNSConfig,
+		CNDirect:        opts.RuleConfig.Presets.CNDirect,
+		AIProxy:         opts.RuleConfig.Presets.AIProxy,
+		PrivateDirect:   opts.RuleConfig.Presets.PrivateDirect,
+		AIProxySuffixes: rule.AIProxySuffixes(),
+	}
+	doc["dns"] = dns.BuildDNS(dnsOpts)
+
+	routeOpts := rule.BuildOptions{
+		Platform:          opts.Platform,
+		TUNEnabled:        opts.TUNEnabled,
+		Config:            *opts.RuleConfig,
+		RuleSets:          opts.RuleSets,
+		CustomRuleSetRefs: opts.CustomRuleSetRefs,
+	}
+	doc["route"] = rule.BuildRoute(routeOpts)
+}
+
+// ensureKiteOutbounds 为接管原生 sing-box JSON 补齐 direct-out / url-test-out / proxy-out，避免规则与 DNS 引用悬空标签。
+func ensureKiteOutbounds(doc map[string]any) {
+	outbounds, ok := doc["outbounds"].([]any)
+	if !ok {
+		return
+	}
+
+	var (
+		hasDirectOut        bool
+		hasURLTestOut       bool
+		hasProxyOut         bool
+		existingSelectorTag string
+		existingURLTestTag  string
+		proxyNodeTags       []string
+	)
+
+	for _, item := range outbounds {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		tag, _ := obj["tag"].(string)
+		outType, _ := obj["type"].(string)
+		switch tag {
+		case rule.OutboundDirect:
+			hasDirectOut = true
+		case "url-test-out":
+			hasURLTestOut = true
+		case rule.OutboundProxy:
+			hasProxyOut = true
+		}
+		switch outType {
+		case "selector":
+			if existingSelectorTag == "" && tag != "" {
+				existingSelectorTag = tag
+			}
+		case "urltest":
+			if existingURLTestTag == "" && tag != "" {
+				existingURLTestTag = tag
+			}
+		case "direct", "block", "dns", "":
+			// 非代理节点出站不加入自动测速或代理候选列表。
+		default:
+			if tag != "" {
+				proxyNodeTags = append(proxyNodeTags, tag)
+			}
+		}
+	}
+
+	if !hasDirectOut {
+		outbounds = append(outbounds, map[string]any{
+			"type": "direct",
+			"tag":  rule.OutboundDirect,
+		})
+	}
+
+	if !hasURLTestOut {
+		if len(proxyNodeTags) > 0 {
+			outbounds = append(outbounds, map[string]any{
+				"type":      "urltest",
+				"tag":       "url-test-out",
+				"outbounds": stringsToAnySlice(proxyNodeTags),
+				"url":       "https://www.gstatic.com/generate_204",
+				"interval":  "3m",
+				"tolerance": 50,
+			})
+		} else {
+			fallbackTarget := rule.OutboundDirect
+			if existingURLTestTag != "" {
+				fallbackTarget = existingURLTestTag
+			} else if existingSelectorTag != "" {
+				fallbackTarget = existingSelectorTag
+			}
+			outbounds = append(outbounds, map[string]any{
+				"type":      "selector",
+				"tag":       "url-test-out",
+				"outbounds": []any{fallbackTarget},
+			})
+		}
+	}
+
+	if !hasProxyOut {
+		selectorOutbounds := []any{"url-test-out", rule.OutboundDirect}
+		if len(proxyNodeTags) > 0 {
+			for _, tag := range proxyNodeTags {
+				selectorOutbounds = append(selectorOutbounds, tag)
+			}
+		} else if existingSelectorTag != "" && existingSelectorTag != rule.OutboundProxy {
+			selectorOutbounds = append(selectorOutbounds, existingSelectorTag)
+		}
+		outbounds = append(outbounds, map[string]any{
+			"type":      "selector",
+			"tag":       rule.OutboundProxy,
+			"outbounds": selectorOutbounds,
+			"default":   "url-test-out",
+		})
+	}
+
+	doc["outbounds"] = outbounds
+}
+
+// normalizeOutboundDomainResolvers 将历史或第三方订阅里的 DNS 标签映射为 Kite 内置分流 DNS 标签，
+// 避免启用 Kite 规则接管后 sing-box 初始化出站时因找不到 domain_resolver 而报错。
+func normalizeOutboundDomainResolvers(doc map[string]any) {
+	outbounds, ok := doc["outbounds"].([]any)
+	if !ok {
+		return
+	}
+	for _, item := range outbounds {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		raw, exists := obj["domain_resolver"]
+		if !exists {
+			continue
+		}
+		switch val := raw.(type) {
+		case string:
+			if mapped, changed := remapLegacyDNSTag(val); changed {
+				obj["domain_resolver"] = mapped
+			}
+		case map[string]any:
+			if srv, ok := val["server"].(string); ok {
+				if mapped, changed := remapLegacyDNSTag(srv); changed {
+					val["server"] = mapped
+				}
+			}
+		}
+	}
+}
+
+func remapLegacyDNSTag(tag string) (string, bool) {
+	switch tag {
+	case "default-cn-dns":
+		return dns.ServerTagDirect, true
+	case "default-out-dns":
+		return dns.ServerTagRemote, true
+	default:
+		return tag, false
+	}
+}
+
+func stringsToAnySlice(src []string) []any {
+	dst := make([]any, len(src))
+	for i, s := range src {
+		dst[i] = s
+	}
+	return dst
 }
 
 // applyLocalOverrides 确保客户端本地设置（系统代理、局域网共享、混合端口与默认路由模式）始终优先覆盖订阅配置中的默认值。

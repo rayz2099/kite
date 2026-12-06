@@ -6,12 +6,14 @@ import {
   ChevronDown,
   Clock,
   Copy,
+  FileCode2,
   FileText,
   Filter,
   FolderOpen,
   Globe,
   Layers,
   Link2,
+  ListFilter,
   Loader2,
   Pencil,
   Plus,
@@ -38,13 +40,14 @@ interface SourcesPageProps {
   subscriptions: SubscriptionItem[];
   busySubAction: Record<
     string,
-    "refresh" | "apply" | "delete" | "proxy" | undefined
+    "refresh" | "apply" | "delete" | "proxy" | "kiteRules" | undefined
   >;
   adding: boolean;
   onAdd: (input: AddSubscriptionInput) => Promise<void>;
   onUpdate: (id: string, input: UpdateSubscriptionInput) => Promise<void>;
   onRefresh: (id: string, useProxy: boolean) => void;
   onToggleProxy: (id: string, useProxy: boolean) => void;
+  onToggleKiteRules: (id: string, enabled: boolean) => void;
   onApply: (id: string) => void;
   onDelete: (id: string) => void;
 }
@@ -130,6 +133,7 @@ function normalizeFormat(raw: string | undefined): SubscriptionFormat {
     case "ss-url-b64":
       return "ss-url-b64";
     case "singbox":
+    case "sing-box":
       return "singbox";
     default:
       return "auto";
@@ -145,6 +149,7 @@ export function SourcesPage({
   onUpdate,
   onRefresh,
   onToggleProxy,
+  onToggleKiteRules,
   onApply,
   onDelete,
 }: SourcesPageProps) {
@@ -484,6 +489,9 @@ export function SourcesPage({
             const action = busySubAction[sub.id];
             const isConfirmingDelete = confirmDeleteId === sub.id;
             const isLocalFile = sub.sourceKind === "file";
+            const isNativeSingBox =
+              sub.format.toLowerCase() === "sing-box" ||
+              sub.format.toLowerCase() === "singbox";
             const usedBytes = sub.uploadBytes + sub.downloadBytes;
             const hasQuota = sub.totalBytes > 0;
             const quotaRatio = hasQuota
@@ -529,6 +537,34 @@ export function SourcesPage({
                       <span className="glass-well font-mono-num rounded-full px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                         {formatSubscriptionFormat(sub.format, t)}
                       </span>
+                      {isNativeSingBox && (
+                        <button
+                          type="button"
+                          disabled={Boolean(action)}
+                          onClick={() =>
+                            onToggleKiteRules(sub.id, !sub.useKiteRules)
+                          }
+                          title={t("sources.toggleKiteRulesHint")}
+                          className={`tactile inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold disabled:opacity-45 ${
+                            sub.useKiteRules
+                              ? "bg-indigo-500/14 text-indigo-700 hover:bg-indigo-500/22 dark:text-indigo-300"
+                              : "glass-well text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {action === "kiteRules" ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          ) : sub.useKiteRules ? (
+                            <ListFilter className="h-2.5 w-2.5" />
+                          ) : (
+                            <FileCode2 className="h-2.5 w-2.5" />
+                          )}
+                          <span>
+                            {sub.useKiteRules
+                              ? t("sources.kiteRules")
+                              : t("sources.nativeRules")}
+                          </span>
+                        </button>
+                      )}
                       {isLocalFile ? (
                         <span className="glass-well inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
                           <FileText className="h-2.5 w-2.5" />

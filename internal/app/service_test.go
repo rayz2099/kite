@@ -685,6 +685,19 @@ func TestLocateHelperBinary(t *testing.T) {
 			},
 		},
 		{
+			name: "LinuxSibling",
+			goos: "linux",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				execPath := filepath.Join(root, "kite-dev")
+				helperPath := filepath.Join(root, "kite-helper")
+				if err := os.WriteFile(helperPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatalf("write linux helper: %v", err)
+				}
+				return execPath, helperPath
+			},
+		},
+		{
 			name: "MissingReturnsNotFound",
 			goos: "darwin",
 			setup: func(t *testing.T, root string) (string, string) {

@@ -143,6 +143,7 @@ export function formatSubscriptionFormat(
     case "ss-url-b64":
       return t("format.ss-url-b64");
     case "singbox":
+    case "sing-box":
       return t("format.singbox");
     default:
       return format;

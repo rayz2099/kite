@@ -183,6 +183,19 @@ func defaultLogPath(goos string, isHelper bool) (string, error) {
 			return "", fmt.Errorf("resolve local app data dir: %w", err)
 		}
 		return filepath.Join(cacheDir, "Kite", "logs", fileName), nil
+	case "linux":
+		if isHelper {
+			// systemd 服务以 root 运行，统一落盘到 /var/log/kite 以便普通用户 GUI 只读排查。
+			return filepath.Join("/var/log/kite", fileName), nil
+		}
+		if stateHome := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); stateHome != "" {
+			return filepath.Join(stateHome, "kite", "logs", fileName), nil
+		}
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home dir: %w", err)
+		}
+		return filepath.Join(homeDir, ".local", "state", "kite", "logs", fileName), nil
 	default:
 		cacheDir, err := os.UserCacheDir()
 		if err != nil {
@@ -262,6 +275,8 @@ func OpenDir(ctx context.Context, dir string) error {
 	case "windows":
 		cmd = exec.CommandContext(ctx, "explorer", trimmed)
 		hideWindow(cmd)
+	case "linux":
+		cmd = exec.CommandContext(ctx, "xdg-open", trimmed)
 	default:
 		return fmt.Errorf("open log dir on %s: %w", runtime.GOOS, ErrUnsupportedPlatform)
 	}

@@ -1,0 +1,92 @@
+name: Sync RuleSets
+
+on:
+  schedule:
+    # 每日 04:00 UTC+8（20:00 UTC）自动同步上游规则集
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Download and Publish RuleSets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download upstream rule-sets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          # 与 sub-converter/bin/upload-singbox-rule-set.sh 保持完全一致的上游来源
+          ITEMS=(
+            "geoip-cn|geoip-cn.srs|binary|https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+            "geosite-cn|geosite-geolocation-cn.srs|binary|https://raw.githubusercontent.com/xmdhs/sing-geosite/rule-set-Loyalsoldier/geosite-geolocation-cn.srs"
+            "ad-block|adblock_reject.srs|binary|https://raw.githubusercontent.com/REIJI007/AdBlock_Rule_For_Sing-box/main/adblock_reject.srs"
+            "chrome-doh|chrome-doh.json|source|https://gist.githubusercontent.com/xmdhs/71fc5ff6ef29f5ecaf2c52b8de5c3172/raw/chrome-doh.json"
+          )
+
+          updated_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          entries_json="[]"
+
+          for item in "${ITEMS[@]}"; do
+            IFS='|' read -r tag file format url <<< "${item}"
+            target="dist/${file}"
+            echo "Downloading ${tag} (${file}) from ${url}"
+            curl -fsSL --retry 3 --retry-delay 2 -o "${target}" "${url}"
+
+            if [[ ! -s "${target}" ]]; then
+              echo "Empty download for ${file}" >&2
+              exit 1
+            fi
+
+            size="$(stat -c%s "${target}")"
+            sha256="$(sha256sum "${target}" | awk '{print $1}')"
+            entries_json="$(jq \
+              --arg tag "${tag}" \
+              --arg file "${file}" \
+              --arg format "${format}" \
+              --argjson size "${size}" \
+              --arg sha256 "${sha256}" \
+              '. + [{tag: $tag, file: $file, format: $format, size: $size, sha256: $sha256}]' \
+              <<< "${entries_json}")"
+          done
+
+          (
+            cd dist
+            sha256sum geoip-cn.srs geosite-geolocation-cn.srs adblock_reject.srs chrome-doh.json > SHA256SUMS.txt
+          )
+
+          jq -n \
+            --arg updated_at "${updated_at}" \
+            --argjson rulesets "${entries_json}" \
+            '{updated_at: $updated_at, rulesets: $rulesets}' \
+            > dist/manifest.json
+
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+          cat dist/manifest.json
+
+      - name: Publish rolling rulesets-latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: rulesets-latest
+          name: "RuleSets (Latest)"
+          prerelease: false
+          make_latest: false
+          body: |
+            Automated daily mirror of upstream sing-box rule-sets (`geoip-cn`, `geosite-cn`, `ad-block`, `chrome-doh`).
+            Includes `SHA256SUMS.txt` and `manifest.json` for integrity verification.
+          files: |
+            dist/geoip-cn.srs
+            dist/geosite-geolocation-cn.srs
+            dist/adblock_reject.srs
+            dist/chrome-doh.json
+            dist/SHA256SUMS.txt
+            dist/manifest.json

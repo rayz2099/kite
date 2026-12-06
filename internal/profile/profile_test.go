@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/rayz2099/kite/internal/dns"
+	"github.com/rayz2099/kite/internal/rule"
 )
 
 func TestSynthesizeTemplates(t *testing.T) {
@@ -40,6 +43,8 @@ func TestSynthesizeTemplates(t *testing.T) {
 		{name: "darwin without tun", platform: "darwin", tunEnabled: false},
 		{name: "windows with tun", platform: "windows", tunEnabled: true},
 		{name: "windows without tun", platform: "windows", tunEnabled: false},
+		{name: "linux with tun", platform: "linux", tunEnabled: true},
+		{name: "linux without tun", platform: "linux", tunEnabled: false},
 	}
 
 	for _, tc := range tests {
@@ -617,6 +622,16 @@ func TestSynthesizeCacheFilePathOverride(t *testing.T) {
 			wantPath: wantCachePath,
 		},
 		{
+			name: "linux template cache.db overridden to dataDir",
+			opts: SynthOptions{
+				Platform:   "linux",
+				TUNEnabled: true,
+				DataDir:    dataDir,
+				Nodes:      sampleNodes,
+			},
+			wantPath: wantCachePath,
+		},
+		{
 			name: "empty DataDir leaves template cache.db untouched",
 			opts: SynthOptions{
 				Platform:   "darwin",
@@ -746,4 +761,208 @@ func TestSynthesizeAllowLANOverride(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSubscriptionUsesKiteRulesAndStoreToggle(t *testing.T) {
+	t.Parallel()
+
+	boolPtr := func(v bool) *bool { return &v }
+	cases := []struct {
+		name string
+		sub  Subscription
+		want bool
+	}{
+		{name: "clash defaults true", sub: Subscription{Format: "clash"}, want: true},
+		{name: "ss-url defaults true", sub: Subscription{Format: "ss-url"}, want: true},
+		{name: "sing-box defaults false", sub: Subscription{Format: "sing-box"}, want: false},
+		{name: "sing-box explicit true", sub: Subscription{Format: "sing-box", UseKiteRules: boolPtr(true)}, want: true},
+		{name: "clash explicit false", sub: Subscription{Format: "clash", UseKiteRules: boolPtr(false)}, want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.sub.UsesKiteRules(); got != tc.want {
+				t.Fatalf("UsesKiteRules() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	saved, err := store.AddSubscription(Subscription{
+		Name:   "native",
+		URL:    "https://example.com/sb.json",
+		Format: "sing-box",
+	})
+	if err != nil {
+		t.Fatalf("AddSubscription: %v", err)
+	}
+	if saved.UsesKiteRules() {
+		t.Fatalf("expected sing-box subscription to default UsesKiteRules=false")
+	}
+
+	updated, err := store.SetSubscriptionKiteRules(saved.ID, true)
+	if err != nil {
+		t.Fatalf("SetSubscriptionKiteRules: %v", err)
+	}
+	if !updated.UsesKiteRules() {
+		t.Fatalf("expected UsesKiteRules=true after toggle")
+	}
+}
+
+func TestSynthesizeKiteRulesAirportAndNative(t *testing.T) {
+	t.Parallel()
+
+	ruleCfg := rule.DefaultConfig()
+	ruleCfg.CustomRules = []rule.CustomRule{
+		{
+			ID:        "r1",
+			Enabled:   true,
+			MatchType: rule.MatchDomainSuffix,
+			Value:     "corp.example.com",
+			Action:    rule.ActionDirect,
+		},
+	}
+	dnsCfg := dns.DefaultConfig()
+	dnsCfg.Hosts = []dns.HostEntry{{Domain: "dev.local", IP: "127.0.0.1"}}
+	ruleSets := []map[string]any{
+		{"type": "local", "tag": "geoip-cn", "format": "binary", "path": "/tmp/geoip-cn.srs"},
+		{"type": "local", "tag": "geosite-cn", "format": "binary", "path": "/tmp/geosite-cn.srs"},
+		{"type": "local", "tag": "my-rs", "format": "source", "path": "/tmp/my-rs.json"},
+	}
+	customRefs := []rule.CustomRuleSetRef{{Tag: "my-rs", Action: rule.ActionProxy}}
+
+	t.Run("airport subscription with UseKiteRules=true", func(t *testing.T) {
+		t.Parallel()
+
+		opts := SynthOptions{
+			Platform:   "darwin",
+			TUNEnabled: true,
+			Nodes: []map[string]any{
+				{
+					"type":        "shadowsocks",
+					"tag":         "HK-01",
+					"server":      "hk.example.com",
+					"server_port": 8388,
+					"method":      "aes-256-gcm",
+					"password":    "pw",
+				},
+			},
+			UseKiteRules:      true,
+			RuleConfig:        &ruleCfg,
+			DNSConfig:         &dnsCfg,
+			RuleSets:          ruleSets,
+			CustomRuleSetRefs: customRefs,
+		}
+		out, err := Synthesize(opts)
+		if err != nil {
+			t.Fatalf("Synthesize: %v", err)
+		}
+
+		var doc map[string]any
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+
+		dnsObj, _ := doc["dns"].(map[string]any)
+		if dnsObj["final"] != dns.ServerTagRemote {
+			t.Fatalf("dns.final = %v, want %q", dnsObj["final"], dns.ServerTagRemote)
+		}
+		routeObj, _ := doc["route"].(map[string]any)
+		if routeObj["default_domain_resolver"] != dns.ServerTagDial {
+			t.Fatalf("route.default_domain_resolver = %v, want %q", routeObj["default_domain_resolver"], dns.ServerTagDial)
+		}
+		rsList, _ := routeObj["rule_set"].([]any)
+		if len(rsList) != 3 {
+			t.Fatalf("route.rule_set len = %d, want 3", len(rsList))
+		}
+	})
+
+	nativeJSON := []byte(`{
+		"dns": {"final": "custom-native-dns", "servers": [{"tag": "custom-native-dns", "type": "local"}]},
+		"inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 1088}],
+		"outbounds": [
+			{"type": "direct", "tag": "my-direct"},
+			{"type": "shadowsocks", "tag": "JP-01", "server": "jp.example.com", "server_port": 8388, "method": "aes-256-gcm", "password": "pw"}
+		],
+		"route": {"final": "my-direct", "rules": []}
+	}`)
+
+	t.Run("native sing-box JSON with UseKiteRules=false preserves native dns and route", func(t *testing.T) {
+		t.Parallel()
+
+		opts := SynthOptions{
+			Platform:     "darwin",
+			TUNEnabled:   false,
+			NativeConfig: nativeJSON,
+			UseKiteRules: false,
+			RuleConfig:   &ruleCfg,
+			DNSConfig:    &dnsCfg,
+		}
+		out, err := Synthesize(opts)
+		if err != nil {
+			t.Fatalf("Synthesize: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		dnsObj, _ := doc["dns"].(map[string]any)
+		if dnsObj["final"] != "custom-native-dns" {
+			t.Fatalf("expected native dns.final preserved, got %v", dnsObj["final"])
+		}
+		routeObj, _ := doc["route"].(map[string]any)
+		if routeObj["final"] != "my-direct" {
+			t.Fatalf("expected native route.final preserved, got %v", routeObj["final"])
+		}
+	})
+
+	t.Run("native sing-box JSON with UseKiteRules=true replaces dns/route and ensures kite outbounds", func(t *testing.T) {
+		t.Parallel()
+
+		opts := SynthOptions{
+			Platform:          "windows",
+			TUNEnabled:        true,
+			NativeConfig:      nativeJSON,
+			UseKiteRules:      true,
+			RuleConfig:        &ruleCfg,
+			DNSConfig:         &dnsCfg,
+			RuleSets:          ruleSets,
+			CustomRuleSetRefs: customRefs,
+		}
+		out, err := Synthesize(opts)
+		if err != nil {
+			t.Fatalf("Synthesize: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+
+		dnsObj, _ := doc["dns"].(map[string]any)
+		if dnsObj["final"] != dns.ServerTagRemote {
+			t.Fatalf("dns.final = %v, want %q", dnsObj["final"], dns.ServerTagRemote)
+		}
+		routeObj, _ := doc["route"].(map[string]any)
+		if routeObj["final"] != rule.OutboundProxy {
+			t.Fatalf("route.final = %v, want %q", routeObj["final"], rule.OutboundProxy)
+		}
+
+		outbounds, _ := doc["outbounds"].([]any)
+		tags := make(map[string]bool, len(outbounds))
+		for _, item := range outbounds {
+			obj, _ := item.(map[string]any)
+			if tag, ok := obj["tag"].(string); ok {
+				tags[tag] = true
+			}
+		}
+		for _, required := range []string{rule.OutboundDirect, "url-test-out", rule.OutboundProxy} {
+			if !tags[required] {
+				t.Fatalf("missing required outbound %q in %v", required, tags)
+			}
+		}
+	})
 }
