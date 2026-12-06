@@ -128,9 +128,26 @@ type ActivitySnapshot struct {
 	ProxyBytes        int64               `json:"proxyBytes"`
 	ActiveConnections int                 `json:"activeConnections"`
 	Connections       []ConnectionSummary `json:"connections"`
+	RecentConnections []ConnectionSummary `json:"recentConnections"`
 	ByClient          []TrafficBucket     `json:"byClient"`
 	ByDomain          []TrafficBucket     `json:"byDomain"`
 	ByPolicy          []TrafficBucket     `json:"byPolicy"`
+}
+
+// RouteMatchResult 描述单次实时路由匹配与 DNS 解析诊断结果，供前端诊断视图展示。
+type RouteMatchResult struct {
+	Target      string   `json:"target"`
+	Host        string   `json:"host"`
+	Port        uint16   `json:"port"`
+	Network     string   `json:"network"`
+	Mode        string   `json:"mode"`
+	MatchedRule string   `json:"matchedRule"`
+	Action      string   `json:"action"`
+	Outbound    string   `json:"outbound"`
+	Chain       []string `json:"chain"`
+	ResolvedIPs []string `json:"resolvedIps"`
+	DNSError    string   `json:"dnsError,omitempty"`
+	ElapsedMs   int64    `json:"elapsedMs"`
 }
 
 // UpdateInfo 描述 GitHub Release 最新版本检查结果，供设置页展示升级提示与一键安装。

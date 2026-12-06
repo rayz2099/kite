@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/rayz2099/kite/internal/ipc"
@@ -33,6 +34,7 @@ type CoreController interface {
 	SelectOutbound(ctx context.Context, group string, outbound string) error
 	URLTest(ctx context.Context, group string, outbound string, testURL string) (map[string]uint16, error)
 	Activity(ctx context.Context) (ipc.ActivityResponse, error)
+	MatchRoute(ctx context.Context, target string, port uint16, network string) (ipc.RouteMatchResponse, error)
 }
 
 // Config 定义 Helper 守护进程的监听端点与版本标识。
@@ -171,6 +173,18 @@ func (s *Service) Activity(ctx context.Context) (ipc.ActivityResponse, error) {
 	resp, err := s.ctrl.Activity(ctx)
 	if err != nil {
 		return ipc.ActivityResponse{}, fmt.Errorf("core activity: %w", err)
+	}
+	return resp, nil
+}
+
+// MatchRoute 校验目标地址非空后执行实时路由匹配与 DNS 解析诊断。
+func (s *Service) MatchRoute(ctx context.Context, req ipc.RouteMatchRequest) (ipc.RouteMatchResponse, error) {
+	if strings.TrimSpace(req.Target) == "" {
+		return ipc.RouteMatchResponse{}, fmt.Errorf("%w: target is required", ipc.ErrInvalidRequest)
+	}
+	resp, err := s.ctrl.MatchRoute(ctx, req.Target, req.Port, req.Network)
+	if err != nil {
+		return ipc.RouteMatchResponse{}, fmt.Errorf("match route: %w", err)
 	}
 	return resp, nil
 }

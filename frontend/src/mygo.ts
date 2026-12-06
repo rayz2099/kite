@@ -15,6 +15,7 @@ export interface ActivitySnapshot {
   proxyBytes: number;
   activeConnections: number;
   connections: ConnectionSummary[];
+  recentConnections: ConnectionSummary[];
   byClient: TrafficBucket[];
   byDomain: TrafficBucket[];
   byPolicy: TrafficBucket[];
@@ -134,6 +135,22 @@ export interface Presets {
   blockQuic: boolean;
   aiProxy: boolean;
   adBlock: boolean;
+}
+
+/** RouteMatchResult 描述单次实时路由匹配与 DNS 解析诊断结果，供前端诊断视图展示。 */
+export interface RouteMatchResult {
+  target: string;
+  host: string;
+  port: number;
+  network: string;
+  mode: string;
+  matchedRule: string;
+  action: string;
+  outbound: string;
+  chain: string[];
+  resolvedIps: string[];
+  dnsError?: string;
+  elapsedMs: number;
 }
 
 /** Config 汇总内置预设开关与用户自定义规则列表，对应本地 rules.json 持久化结构。 */
@@ -316,6 +333,10 @@ export const KiteService = {
   listSubscriptions(): Promise<SubscriptionItem[]> {
     return call("KiteService.ListSubscriptions");
   },
+  /** MatchRoute 对运行中的 Core 发起实时路由匹配与 DNS 解析诊断，供前端诊断面板展示命中规则与策略链。 */
+  matchRoute(target: string, port: number, network: string): Promise<RouteMatchResult> {
+    return call("KiteService.MatchRoute", target, port, network);
+  },
   /** OpenLogDir 使用系统文件管理器打开 GUI 日志目录。 */
   openLogDir(): Promise<void> {
     return call("KiteService.OpenLogDir");
@@ -412,7 +433,7 @@ export const KiteService = {
   updateRuleConfig(cfg: RuleConfig): Promise<RuleConfig> {
     return call("KiteService.UpdateRuleConfig", cfg);
   },
-  /** UpdateRuleSetConfig 校验并持久化规则集同步设置，必要时热重载运行中的 Core。 */
+  /** UpdateRuleSetConfig 校验并持久化规则集同步设置；当代理出口、上游地址或自定义规则集变更时热重载运行中的 Core。 */
   updateRuleSetConfig(cfg: Config): Promise<RuleSetState> {
     return call("KiteService.UpdateRuleSetConfig", cfg);
   },

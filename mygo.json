@@ -2,7 +2,7 @@
   "name": "Kite",
   "slug": "kite",
   "identifier": "top.linran.kite",
-  "version": "0.0.2-alpha.7",
+  "version": "0.0.2",
   "license": "MIT",
   "icon": "resources/icon.png",
   "main": "./cmd/kite",

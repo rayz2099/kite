@@ -6,6 +6,7 @@ import {
   checkUpdate,
   deleteSubscription,
   getPolicyGroups,
+  getRuleConfig,
   getSettings,
   getState,
   installHelper,
@@ -25,13 +26,17 @@ import {
   testOutboundLatency,
   toggleTUN,
   uninstallHelper,
+  updateRuleConfig,
   updateSettings,
   updateSubscription,
   type AddSubscriptionInput,
   type AppState,
   type CoreStatus,
+  type CustomRule,
   type LogSource,
   type OutboundMode,
+  type RuleAction,
+  type RuleConfig,
   type Settings,
   type UpdateInfo,
   type UpdateSettingsRequest,
@@ -69,7 +74,7 @@ const INITIAL_SETTINGS: Settings = {
   logLevel: "error",
   logDir: "",
   helperLogPath: "",
-  version: "v0.0.2-alpha.7",
+  version: "v0.0.2",
   autoCheckUpdate: true,
   updateIntervalHours: 6,
 };
@@ -89,12 +94,40 @@ function applyDocumentTheme(theme: string, prefersDark: boolean) {
   root.classList.toggle("light", !useDark);
 }
 
+/** 从连接主机字符串提取规范化匹配目标，区分域名后缀与字面 IP。 */
+function parseQuickRuleTarget(rawHost: string): {
+  matchType: "domain_suffix" | "ip_cidr";
+  value: string;
+} {
+  let host = rawHost.trim().toLowerCase();
+  if (host.startsWith("[")) {
+    const closeIdx = host.indexOf("]");
+    if (closeIdx > 1) {
+      host = host.slice(1, closeIdx);
+    }
+  } else {
+    const firstColon = host.indexOf(":");
+    const lastColon = host.lastIndexOf(":");
+    if (firstColon > 0 && firstColon === lastColon) {
+      host = host.slice(0, firstColon);
+    }
+  }
+  const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+  if (isIPv4) {
+    return { matchType: "ip_cidr", value: `${host}/32` };
+  }
+  if (host.includes(":")) {
+    return { matchType: "ip_cidr", value: `${host}/128` };
+  }
+  return { matchType: "domain_suffix", value: host };
+}
+
 /** Kite 主应用容器：统一编排运行态、设置持久化、主题同步与五页路由。 */
 export function App() {
   const { setLocalePref, t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>("activity");
   const [state, setState] = useState<AppState>({
-    version: "v0.0.2-alpha.7",
+    version: "v0.0.2",
     helperVersion: "",
     helperNeedsUpdate: false,
     systemProxyEnabled: false,
@@ -103,6 +136,7 @@ export function App() {
     subscriptions: [],
   });
   const [settings, setSettings] = useState<Settings>(INITIAL_SETTINGS);
+  const [, setRuleConfig] = useState<RuleConfig | null>(null);
   const [latencies, setLatencies] = useState<Record<string, number>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [guideMsgKey, setGuideMsgKey] = useState<MessageKey | null>(null);
@@ -401,6 +435,53 @@ export function App() {
     }
   }
 
+  /** 从活动连接明细一键写入最高优先级自定义规则，若已存在同目标规则则直接覆写动作；仅局部更新规则状态，避免触发全局刷新。 */
+  const handleQuickAddRule = useCallback(
+    async (rawHost: string, action: RuleAction) => {
+      const target = parseQuickRuleTarget(rawHost);
+      if (!target.value) {
+        return;
+      }
+      setErrorMsg((prev) => (prev ? null : prev));
+      try {
+        const cfg = await getRuleConfig();
+        const existing = cfg.customRules ?? [];
+        const foundIdx = existing.findIndex(
+          (r) =>
+            r.matchType === target.matchType &&
+            r.value.trim().toLowerCase() === target.value,
+        );
+        let nextRules: CustomRule[];
+        if (foundIdx >= 0) {
+          nextRules = existing.map((r, i) =>
+            i === foundIdx ? { ...r, enabled: true, action } : r,
+          );
+        } else {
+          const id = `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          nextRules = [
+            {
+              id,
+              enabled: true,
+              matchType: target.matchType,
+              value: target.value,
+              action,
+            },
+            ...existing,
+          ];
+        }
+        const updated = await updateRuleConfig({
+          presets: cfg.presets,
+          customRules: nextRules,
+        });
+        setRuleConfig(updated);
+      } catch (err) {
+        setErrorMsg(toErrorMessage(err));
+        throw err;
+      }
+    },
+    [],
+  );
+
   async function handleAddSubscription(input: AddSubscriptionInput) {
     setAddingSub(true);
     setErrorMsg(null);
@@ -532,7 +613,7 @@ export function App() {
     }
   }
 
-  const version = state.version || settings.version || "v0.0.2-alpha.7";
+  const version = state.version || settings.version || "v0.0.2";
 
   return (
     <AppShell
@@ -601,6 +682,7 @@ export function App() {
           }
           onTestGroup={(groupTag) => void handleTestGroup(groupTag)}
           onTestOutbound={(outbound) => void handleTestOutbound(outbound)}
+          onQuickAddRule={handleQuickAddRule}
         />
       )}
 

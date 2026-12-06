@@ -71,6 +71,8 @@ type fakeHelperHandler struct {
 	groups        []ipc.PolicyGroup
 	delays        map[string]uint16
 	activity      ipc.ActivityResponse
+	routeMatch    ipc.RouteMatchResponse
+	routeMatchErr error
 }
 
 func newFakeHelperHandler() *fakeHelperHandler {
@@ -232,6 +234,28 @@ func (f *fakeHelperHandler) Activity(_ context.Context) (ipc.ActivityResponse, e
 	return resp, nil
 }
 
+func (f *fakeHelperHandler) MatchRoute(_ context.Context, req ipc.RouteMatchRequest) (ipc.RouteMatchResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.routeMatchErr != nil {
+		return ipc.RouteMatchResponse{}, f.routeMatchErr
+	}
+	if !f.running {
+		return ipc.RouteMatchResponse{}, ipc.ErrNotRunning
+	}
+	resp := f.routeMatch
+	if resp.Target == "" {
+		resp.Target = req.Target
+	}
+	if resp.Port == 0 {
+		resp.Port = req.Port
+	}
+	if resp.Network == "" {
+		resp.Network = req.Network
+	}
+	return resp, nil
+}
+
 func configHasTUN(raw []byte) bool {
 	var doc struct {
 		Inbounds []map[string]any `json:"inbounds"`
@@ -384,6 +408,7 @@ func newTestHarness(t *testing.T, fetcher *subscription.Fetcher) *testHarness {
 		GUILogPath:    guiLogPath,
 		HelperLogPath: helperLogPath,
 		Desktop:       desktop,
+		SystemProxy:   systemProxyControllerFunc(func(context.Context, bool, string, int) error { return nil }),
 		SetLogLevel: func(level string) error {
 			appliedLevel.Store(level)
 			return nil
@@ -392,12 +417,8 @@ func newTestHarness(t *testing.T, fetcher *subscription.Fetcher) *testHarness {
 			uninstallCnt.Add(1)
 			return nil
 		},
-		IsInstalled: func() bool {
-			return true
-		},
-		OnStateChange: func() {
-			stateCalls.Add(1)
-		},
+		IsInstalled:   func() bool { return true },
+		OnStateChange: func() { stateCalls.Add(1) },
 	}
 	svc, err := NewKiteService(cfg)
 	if err != nil {

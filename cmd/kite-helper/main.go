@@ -14,7 +14,7 @@ import (
 	"github.com/rayz2099/kite/internal/logging"
 )
 
-const defaultHelperVersion = "0.0.2-alpha.7"
+const defaultHelperVersion = "0.0.2"
 
 // coreAdapter 将 core.Manager 适配为 helper.CoreController，使 helper 与 sing-box 构建标签完全隔离。
 type coreAdapter struct {
@@ -110,9 +110,53 @@ func (a *coreAdapter) URLTest(ctx context.Context, group, outbound, testURL stri
 
 func (a *coreAdapter) Activity(_ context.Context) (ipc.ActivityResponse, error) {
 	snap := a.mgr.Activity()
-	conns := make([]ipc.ConnectionSummary, 0, len(snap.Connections))
-	for _, c := range snap.Connections {
-		conns = append(conns, ipc.ConnectionSummary{
+	return ipc.ActivityResponse{
+		Running:           snap.Running,
+		UploadRate:        snap.UploadRate,
+		DownloadRate:      snap.DownloadRate,
+		TotalUpload:       snap.TotalUpload,
+		TotalDownload:     snap.TotalDownload,
+		DirectBytes:       snap.DirectBytes,
+		ProxyBytes:        snap.ProxyBytes,
+		ActiveConnections: snap.ActiveConnections,
+		Connections:       mapCoreConnections(snap.Connections),
+		RecentConnections: mapCoreConnections(snap.RecentConnections),
+		ByClient:          mapCoreBuckets(snap.ByClient),
+		ByDomain:          mapCoreBuckets(snap.ByDomain),
+		ByPolicy:          mapCoreBuckets(snap.ByPolicy),
+	}, nil
+}
+
+func (a *coreAdapter) MatchRoute(
+	ctx context.Context,
+	target string,
+	port uint16,
+	network string,
+) (ipc.RouteMatchResponse, error) {
+	res, err := a.mgr.MatchRoute(ctx, target, port, network)
+	if err != nil {
+		return ipc.RouteMatchResponse{}, mapCoreError(err)
+	}
+	return ipc.RouteMatchResponse{
+		Target:      res.Target,
+		Host:        res.Host,
+		Port:        res.Port,
+		Network:     res.Network,
+		Mode:        res.Mode,
+		MatchedRule: res.MatchedRule,
+		Action:      res.Action,
+		Outbound:    res.Outbound,
+		Chain:       res.Chain,
+		ResolvedIPs: res.ResolvedIPs,
+		DNSError:    res.DNSError,
+		ElapsedMs:   res.ElapsedMs,
+	}, nil
+}
+
+func mapCoreConnections(in []core.ConnectionSummary) []ipc.ConnectionSummary {
+	out := make([]ipc.ConnectionSummary, 0, len(in))
+	for _, c := range in {
+		out = append(out, ipc.ConnectionSummary{
 			ID:       c.ID,
 			Host:     c.Host,
 			Process:  c.Process,
@@ -125,20 +169,7 @@ func (a *coreAdapter) Activity(_ context.Context) (ipc.ActivityResponse, error) 
 			Start:    c.Start,
 		})
 	}
-	return ipc.ActivityResponse{
-		Running:           snap.Running,
-		UploadRate:        snap.UploadRate,
-		DownloadRate:      snap.DownloadRate,
-		TotalUpload:       snap.TotalUpload,
-		TotalDownload:     snap.TotalDownload,
-		DirectBytes:       snap.DirectBytes,
-		ProxyBytes:        snap.ProxyBytes,
-		ActiveConnections: snap.ActiveConnections,
-		Connections:       conns,
-		ByClient:          mapCoreBuckets(snap.ByClient),
-		ByDomain:          mapCoreBuckets(snap.ByDomain),
-		ByPolicy:          mapCoreBuckets(snap.ByPolicy),
-	}, nil
+	return out
 }
 
 func mapCoreBuckets(in []core.TrafficBucket) []ipc.TrafficBucket {
@@ -165,6 +196,7 @@ func mapCoreError(err error) error {
 	case errors.Is(err, core.ErrAlreadyRunning):
 		return fmt.Errorf("%w: %w", ipc.ErrConflict, err)
 	case errors.Is(err, core.ErrInvalidMode),
+		errors.Is(err, core.ErrInvalidTarget),
 		errors.Is(err, core.ErrGroupNotFound),
 		errors.Is(err, core.ErrOutboundNotFound),
 		errors.Is(err, core.ErrNotSelectable):

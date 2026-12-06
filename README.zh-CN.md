@@ -19,11 +19,14 @@
 
 ## 核心特性
 
-- **本地优先的 TUN 与系统代理接管**
-  提供独立的 `TUN` 与 `System Proxy` 开关及可配置的 `Mixed Port`（默认 `1088`）。本地代理参数始终覆盖订阅默认配置，切换 `TUN` 无损生效，不会丢弃当前已应用的配置状态。
+- **本地优先的 TUN、系统代理与局域网共享接管**
+  提供独立的 `TUN`、`System Proxy` 与 `Allow LAN`（`0.0.0.0`）开关及可配置的 `Mixed Port`（默认 `1088`）。本地代理参数始终覆盖订阅默认配置，切换 `TUN` 无损生效，不会丢弃当前已应用的配置状态。
 
-- **内嵌 `sing-box` 内核与特权 Helper 进程隔离**
-  将内嵌 `sing-box` 内核托管于独立特权守护进程（macOS `launchd` LaunchDaemon / Windows Service）。首次安装授权一次，日常开关 TUN 零弹窗，关闭界面窗口后代理连接持续运行不断网。
+- **macOS / Windows / Linux 全平台特权 Helper 进程隔离**
+  将内嵌 `sing-box` 内核托管于独立特权守护进程——macOS `launchd` LaunchDaemon、Windows SCM 服务（Named Pipe IPC）以及通过 `pkexec` 安装的 Linux `systemd` 服务（支持 KDE/GNOME 用户会话级系统代理）。首次安装授权一次，日常开关 TUN 零弹窗，关闭界面窗口后代理连接持续运行不断网。
+
+- **内置零配置规则 / RuleSet / 分流 DNS 引擎**
+  内置常用路由预设（国内直连、局域网直连、阻断 QUIC、AI 代理、广告拦截）、最高优先级自定义规则与自定义 RuleSet；支持本地 `.srs` 规则集缓存、GitHub Actions 每日同步 `rulesets-latest` 以及直连/代理下载分流切换，同时提供分流 DoH DNS、自定义 Hosts 覆盖与原生 `sing-box` JSON 一键开关 Kite 规则。
 
 - **纯 Go 订阅引擎**
   支持通过 HTTP/HTTPS（直连或经由代理）及本地文件拉取订阅，原生解析 Clash YAML、SIP008、各类节点 URI（`ss://`、`vmess://`、`vless://`、`trojan://`、`hysteria2://`、`anytls://`）以及原生 `sing-box` JSON，内置信息节点过滤与 **草稿（Draft）-> 校验（Validate）-> 原子应用（Atomic Apply）** 流程，非法配置绝不中断运行中的内核。
@@ -31,11 +34,11 @@
 - **智能动态网卡路由**
   在出站 `bind_interface` 中支持 `auto:wireguard`、`auto:tailscale` 与 `auto:cidr:<CIDR>`，后台自动探测活动网卡并在 VPN `utun` 网卡编号变化时热重载内核。
 
-- **实时活动与流量遥测**
-  基于 `sing-box` `TrafficManager` 驱动，实时采集上下行速率、活跃连接、直连与代理流量分布，以及按 `Client / Domain / Policy` 维度的流量统计。
+- **实时遥测、连接检查器与路由诊断**
+  基于 `sing-box` `TrafficManager` 实时采集上下行速率、直连/代理分布及 `Client / Domain / Policy` 流量统计；内置可检索的实时连接检查器（活跃连接 + 近 5 分钟历史连接），支持一键创建直连/代理/拒绝规则，并提供实时域名/IP 路由与 DNS 命中测试。
 
-- **跨平台原生安装包、更新与诊断**
-  提供 macOS（`.dmg`）、Windows（NSIS `-setup.exe`）与 Linux（`.deb`）原生安装包，内置 GitHub Releases 版本更新检测与结构化文件日志诊断。
+- **跨平台原生安装包、SHA-256 自动更新与诊断**
+  提供 macOS（`.dmg`）、Windows（NSIS `-setup.exe`）与 Linux（`.deb`）原生安装包，内置基于 GitHub Releases Atom Feed 的定时/手动应用内自动更新（SHA-256 校验）与结构化文件日志诊断。
 
 ---
 
@@ -49,17 +52,17 @@ flowchart LR
         GUI["kite (GUI + 托盘)<br/>mygo WebView · React/TS<br/>订阅与配置管理"]
     end
 
-    IPC["本地 IPC<br/>macOS/Linux: Unix Socket<br/>Windows: 本地传输通道"]
+    IPC["本地 IPC<br/>macOS/Linux: Unix Socket<br/>Windows: Named Pipe"]
 
     subgraph Priv["特权常驻守护进程 / 服务"]
-        Helper["kite-helper<br/>macOS LaunchDaemon · Windows Service<br/>内嵌 sing-box 内核 · TUN · TrafficManager"]
+        Helper["kite-helper<br/>macOS LaunchDaemon · Windows SCM · Linux systemd<br/>内嵌 sing-box 内核 · TUN · TrafficManager"]
     end
 
     GUI <--> IPC <--> Helper
 ```
 
 - **`kite`**（`cmd/kite`）：普通权限桌面应用，承载 WebView 界面、原生菜单栏 / 系统托盘控制、订阅引擎与配置管理。
-- **`kite-helper`**（`cmd/kite-helper`）：特权后台守护进程（macOS `launchd` LaunchDaemon / Windows Service），内嵌 `sing-box` 内核，负责 TUN 设备管理、内核生命周期与实时流量遥测。
+- **`kite-helper`**（`cmd/kite-helper`）：特权后台守护进程（macOS `launchd` LaunchDaemon / Windows SCM 服务 / Linux `systemd` 服务），内嵌 `sing-box` 内核，负责 TUN 设备管理、内核生命周期与实时流量遥测。
 
 ---
 

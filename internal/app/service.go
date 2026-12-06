@@ -26,7 +26,7 @@ import (
 
 const (
 	// DefaultVersion 为 Kite 桌面端与内置服务的默认版本号。
-	DefaultVersion = "0.0.2-alpha.7"
+	DefaultVersion = "0.0.2"
 
 	modeRule   = "rule"
 	modeGlobal = "global"
@@ -62,9 +62,10 @@ type Config struct {
 	LogDir        string
 	GUILogPath    string
 	HelperLogPath string
-	SetLogLevel   func(level string) error
-	Desktop       DesktopRuntime
-	InstallFn     func(ctx context.Context, binaryPath string) error
+	SetLogLevel      func(level string) error
+	Desktop          DesktopRuntime
+	SystemProxy      SystemProxyController
+	InstallFn        func(ctx context.Context, binaryPath string) error
 	UninstallFn   func(ctx context.Context) error
 	IsInstalled   func() bool
 	UpdateAPIURL     string
@@ -91,6 +92,7 @@ type KiteService struct {
 	helperLogPath    string
 	setLogLevel      func(level string) error
 	desktop          DesktopRuntime
+	sysProxy         SystemProxyController
 	installFn        func(ctx context.Context, binaryPath string) error
 	uninstallFn      func(ctx context.Context) error
 	isInstalled      func() bool
@@ -125,6 +127,10 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 	desktop := cfg.Desktop
 	if desktop == nil {
 		desktop = mygoDesktopRuntime{}
+	}
+	sysProxy := cfg.SystemProxy
+	if sysProxy == nil {
+		sysProxy = newDefaultSystemProxyController()
 	}
 	installFn := cfg.InstallFn
 	if installFn == nil {
@@ -205,9 +211,10 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 		logDir:        logDir,
 		guiLogPath:    guiLogPath,
 		helperLogPath: helperLogPath,
-		setLogLevel:   cfg.SetLogLevel,
-		desktop:       desktop,
-		installFn:     installFn,
+		setLogLevel:      cfg.SetLogLevel,
+		desktop:          desktop,
+		sysProxy:         sysProxy,
+		installFn:        installFn,
 		uninstallFn:   uninstallFn,
 		isInstalled:      isInstalled,
 		updateAPIURL:     updateAPIURL,
@@ -296,6 +303,11 @@ func (s *KiteService) StartCore(ctx context.Context) (CoreStatus, error) {
 	if err := s.syncModeToHelper(ctx, st.Mode); err != nil {
 		return CoreStatus{}, err
 	}
+	if st.SystemProxyEnabled {
+		if err := s.syncSystemProxy(ctx, true, st.MixedPort); err != nil {
+			return CoreStatus{}, err
+		}
+	}
 
 	s.notifyStateChanged()
 	return s.currentCoreStatus(ctx)
@@ -303,8 +315,14 @@ func (s *KiteService) StartCore(ctx context.Context) (CoreStatus, error) {
 
 // StopCore 请求特权 Helper 停止运行中的 Core。
 func (s *KiteService) StopCore(ctx context.Context) (CoreStatus, error) {
+	st, _ := s.store.State()
 	if err := s.ipc.StopCore(ctx); err != nil {
 		return CoreStatus{}, fmt.Errorf("stop core: %w", err)
+	}
+	if st.SystemProxyEnabled {
+		if err := s.syncSystemProxy(ctx, false, st.MixedPort); err != nil {
+			return CoreStatus{}, err
+		}
 	}
 
 	s.notifyStateChanged()
@@ -350,6 +368,11 @@ func (s *KiteService) SetTUNEnabled(ctx context.Context, enabled bool) (CoreStat
 
 	if err := s.reloadOrStartCore(ctx, nextState.ActiveProfileID, runtimeConfig, nextState.Mode); err != nil {
 		return CoreStatus{}, err
+	}
+	if nextState.SystemProxyEnabled {
+		if err := s.syncSystemProxy(ctx, true, nextState.MixedPort); err != nil {
+			return CoreStatus{}, err
+		}
 	}
 
 	s.notifyStateChanged()
@@ -400,6 +423,25 @@ func (s *KiteService) Activity(ctx context.Context) (ActivitySnapshot, error) {
 		return emptyAppActivitySnapshot(), nil
 	}
 	return mapIPCActivity(raw), nil
+}
+
+// MatchRoute 对运行中的 Core 发起实时路由匹配与 DNS 解析诊断，供前端诊断面板展示命中规则与策略链。
+func (s *KiteService) MatchRoute(
+	ctx context.Context,
+	target string,
+	port uint16,
+	network string,
+) (RouteMatchResult, error) {
+	req := ipc.RouteMatchRequest{
+		Target:  target,
+		Port:    port,
+		Network: network,
+	}
+	resp, err := s.ipc.MatchRoute(ctx, req)
+	if err != nil {
+		return RouteMatchResult{}, fmt.Errorf("match route: %w", err)
+	}
+	return mapIPCRouteMatch(resp), nil
 }
 
 // SelectOutbound 将指定 Policy Group 切换至目标 Outbound，并刷新托盘选中态。
@@ -548,6 +590,21 @@ func (s *KiteService) syncModeToHelper(ctx context.Context, mode string) error {
 	req := ipc.ModeRequest{Mode: normalized}
 	if err := s.ipc.SetMode(ctx, req); err != nil {
 		return fmt.Errorf("sync outbound mode: %w", err)
+	}
+	return nil
+}
+
+// syncSystemProxy 将桌面会话系统代理状态同步到平台控制器（Linux 写入 KDE/GNOME，其他平台为空操作）。
+func (s *KiteService) syncSystemProxy(ctx context.Context, enabled bool, mixedPort int) error {
+	if s.sysProxy == nil {
+		return nil
+	}
+	port := mixedPort
+	if port <= 0 {
+		port = profile.DefaultMixedPort
+	}
+	if err := s.sysProxy.Apply(ctx, enabled, defaultSystemProxyHost, port); err != nil {
+		return fmt.Errorf("apply system proxy: %w", err)
 	}
 	return nil
 }
@@ -714,22 +771,41 @@ func (s *KiteService) buildCoreStatusWithHealth(
 
 func emptyAppActivitySnapshot() ActivitySnapshot {
 	return ActivitySnapshot{
-		Running:     false,
-		Connections: []ConnectionSummary{},
-		ByClient:    []TrafficBucket{},
-		ByDomain:    []TrafficBucket{},
-		ByPolicy:    []TrafficBucket{},
+		Running:           false,
+		Connections:       []ConnectionSummary{},
+		RecentConnections: []ConnectionSummary{},
+		ByClient:          []TrafficBucket{},
+		ByDomain:          []TrafficBucket{},
+		ByPolicy:          []TrafficBucket{},
 	}
 }
 
 func mapIPCActivity(raw ipc.ActivityResponse) ActivitySnapshot {
-	conns := make([]ConnectionSummary, 0, len(raw.Connections))
-	for _, c := range raw.Connections {
+	return ActivitySnapshot{
+		Running:           raw.Running,
+		UploadRate:        raw.UploadRate,
+		DownloadRate:      raw.DownloadRate,
+		TotalUpload:       raw.TotalUpload,
+		TotalDownload:     raw.TotalDownload,
+		DirectBytes:       raw.DirectBytes,
+		ProxyBytes:        raw.ProxyBytes,
+		ActiveConnections: raw.ActiveConnections,
+		Connections:       mapIPCConnections(raw.Connections),
+		RecentConnections: mapIPCConnections(raw.RecentConnections),
+		ByClient:          mapIPCBuckets(raw.ByClient),
+		ByDomain:          mapIPCBuckets(raw.ByDomain),
+		ByPolicy:          mapIPCBuckets(raw.ByPolicy),
+	}
+}
+
+func mapIPCConnections(in []ipc.ConnectionSummary) []ConnectionSummary {
+	out := make([]ConnectionSummary, 0, len(in))
+	for _, c := range in {
 		chain := c.Chain
 		if chain == nil {
 			chain = []string{}
 		}
-		conns = append(conns, ConnectionSummary{
+		out = append(out, ConnectionSummary{
 			ID:       c.ID,
 			Host:     c.Host,
 			Process:  c.Process,
@@ -742,19 +818,31 @@ func mapIPCActivity(raw ipc.ActivityResponse) ActivitySnapshot {
 			Start:    c.Start,
 		})
 	}
-	return ActivitySnapshot{
-		Running:           raw.Running,
-		UploadRate:        raw.UploadRate,
-		DownloadRate:      raw.DownloadRate,
-		TotalUpload:       raw.TotalUpload,
-		TotalDownload:     raw.TotalDownload,
-		DirectBytes:       raw.DirectBytes,
-		ProxyBytes:        raw.ProxyBytes,
-		ActiveConnections: raw.ActiveConnections,
-		Connections:       conns,
-		ByClient:          mapIPCBuckets(raw.ByClient),
-		ByDomain:          mapIPCBuckets(raw.ByDomain),
-		ByPolicy:          mapIPCBuckets(raw.ByPolicy),
+	return out
+}
+
+func mapIPCRouteMatch(raw ipc.RouteMatchResponse) RouteMatchResult {
+	chain := raw.Chain
+	if chain == nil {
+		chain = []string{}
+	}
+	ips := raw.ResolvedIPs
+	if ips == nil {
+		ips = []string{}
+	}
+	return RouteMatchResult{
+		Target:      raw.Target,
+		Host:        raw.Host,
+		Port:        raw.Port,
+		Network:     raw.Network,
+		Mode:        raw.Mode,
+		MatchedRule: raw.MatchedRule,
+		Action:      raw.Action,
+		Outbound:    raw.Outbound,
+		Chain:       chain,
+		ResolvedIPs: ips,
+		DNSError:    raw.DNSError,
+		ElapsedMs:   raw.ElapsedMs,
 	}
 }
 

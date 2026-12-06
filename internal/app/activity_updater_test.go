@@ -29,7 +29,7 @@ func TestKiteServiceActivity(t *testing.T) {
 	if stoppedSnap.Running {
 		t.Fatalf("Activity(stopped).Running = true, want false")
 	}
-	if stoppedSnap.Connections == nil || stoppedSnap.ByClient == nil || stoppedSnap.ByDomain == nil || stoppedSnap.ByPolicy == nil {
+	if stoppedSnap.Connections == nil || stoppedSnap.RecentConnections == nil || stoppedSnap.ByClient == nil || stoppedSnap.ByDomain == nil || stoppedSnap.ByPolicy == nil {
 		t.Fatalf("Activity(stopped) slices must be non-nil")
 	}
 
@@ -58,6 +58,20 @@ func TestKiteServiceActivity(t *testing.T) {
 				Start:    "2026-12-04T12:00:00Z",
 			},
 		},
+		RecentConnections: []ipc.ConnectionSummary{
+			{
+				ID:       "c-closed-1",
+				Host:     "closed.example.com",
+				Process:  "curl",
+				Rule:     "domain_suffix=example.com => route(direct)",
+				Outbound: "direct",
+				Chain:    []string{"direct"},
+				Network:  "tcp",
+				Upload:   128,
+				Download: 512,
+				Start:    "2026-12-04T11:58:00Z",
+			},
+		},
 		ByClient: []ipc.TrafficBucket{{Name: "Kite", Upload: 1000, Download: 4000, Total: 5000, Connections: 1}},
 		ByDomain: []ipc.TrafficBucket{{Name: "api.github.com", Upload: 1000, Download: 4000, Total: 5000, Connections: 1}},
 		ByPolicy: []ipc.TrafficBucket{{Name: "HK-01", Upload: 1000, Download: 4000, Total: 5000, Connections: 1}},
@@ -73,6 +87,87 @@ func TestKiteServiceActivity(t *testing.T) {
 	}
 	if len(liveSnap.Connections) != 1 || liveSnap.Connections[0].Host != "api.github.com" {
 		t.Fatalf("unexpected live Connections: %+v", liveSnap.Connections)
+	}
+	if len(liveSnap.RecentConnections) != 1 || liveSnap.RecentConnections[0].Host != "closed.example.com" {
+		t.Fatalf("unexpected live RecentConnections: %+v", liveSnap.RecentConnections)
+	}
+}
+
+func TestKiteServiceMatchRoute(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		running   bool
+		mockResp  ipc.RouteMatchResponse
+		mockErr   error
+		target    string
+		port      uint16
+		network   string
+		wantErr   bool
+		wantOut   string
+		wantChain int
+	}{
+		{
+			name:    "core not running returns error",
+			running: false,
+			target:  "example.com",
+			port:    443,
+			network: "tcp",
+			wantErr: true,
+		},
+		{
+			name:    "matched route maps response fields",
+			running: true,
+			target:  "https://api.github.com",
+			port:    443,
+			network: "tcp",
+			mockResp: ipc.RouteMatchResponse{
+				Target:      "https://api.github.com",
+				Host:        "api.github.com",
+				Port:        443,
+				Network:     "tcp",
+				Mode:        "rule",
+				MatchedRule: "final",
+				Action:      "route",
+				Outbound:    "HK-01",
+				Chain:       []string{"proxy", "HK-01"},
+				ResolvedIPs: []string{"140.82.121.6"},
+				ElapsedMs:   15,
+			},
+			wantOut:   "HK-01",
+			wantChain: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newTestHarness(t, subscription.NewFetcher(nil))
+			h.handler.mu.Lock()
+			h.handler.running = tc.running
+			h.handler.routeMatch = tc.mockResp
+			h.handler.routeMatchErr = tc.mockErr
+			h.handler.mu.Unlock()
+
+			got, err := h.svc.MatchRoute(context.Background(), tc.target, tc.port, tc.network)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("MatchRoute() err = nil, want error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("MatchRoute() unexpected error: %v", err)
+			}
+			if got.Outbound != tc.wantOut || len(got.Chain) != tc.wantChain {
+				t.Fatalf("MatchRoute() = %+v, want outbound=%q chainLen=%d", got, tc.wantOut, tc.wantChain)
+			}
+			if len(got.ResolvedIPs) != 1 || got.ResolvedIPs[0] != "140.82.121.6" {
+				t.Fatalf("MatchRoute().ResolvedIPs = %#v", got.ResolvedIPs)
+			}
+		})
 	}
 }
 

@@ -9,16 +9,20 @@ import {
 import {
   getActivity,
   type ActivitySnapshot,
+  type ConnectionSummary,
   type CoreStatus,
   type OutboundMode,
   type PolicyGroup,
+  type RuleAction,
   type SubscriptionItem,
   type TrafficBucket,
 } from "../api/kite";
+import { ConnectionsInspector } from "../components/ConnectionsInspector";
 import { useI18n, type MessageKey } from "../i18n";
 
 const HISTORY_LEN = 30;
 const POLL_INTERVAL_MS = 1000;
+const EMPTY_CONNECTIONS: ConnectionSummary[] = [];
 
 type BreakdownTab = "client" | "domain" | "policy";
 
@@ -35,6 +39,7 @@ interface ActivityPageProps {
   onSetMode: (mode: OutboundMode) => void;
   onTestGroup: (groupTag: string) => void;
   onTestOutbound: (outbound: string) => void;
+  onQuickAddRule: (host: string, action: RuleAction) => Promise<void>;
 }
 
 const INITIAL_ACTIVITY: ActivitySnapshot = {
@@ -47,6 +52,7 @@ const INITIAL_ACTIVITY: ActivitySnapshot = {
   proxyBytes: 0,
   activeConnections: 0,
   connections: [],
+  recentConnections: [],
   byClient: [],
   byDomain: [],
   byPolicy: [],
@@ -186,6 +192,7 @@ export function ActivityPage({
   onSetMode,
   onTestGroup,
   onTestOutbound,
+  onQuickAddRule,
 }: ActivityPageProps) {
   const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<ActivitySnapshot>(INITIAL_ACTIVITY);
@@ -725,6 +732,13 @@ export function ActivityPage({
           )}
         </section>
       </div>
+
+      {/* 连接明细检查器（活跃/最近 + 多维搜索 + 快建规则） */}
+      <ConnectionsInspector
+        connections={snapshot.connections ?? EMPTY_CONNECTIONS}
+        recentConnections={snapshot.recentConnections ?? EMPTY_CONNECTIONS}
+        onQuickAddRule={onQuickAddRule}
+      />
     </div>
   );
 }

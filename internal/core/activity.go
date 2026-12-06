@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	maxActivityConnections = 200
-	maxActivityBuckets     = 20
+	maxActivityConnections = 100
+	maxRecentConnections   = 50
+	recentConnectionWindow = 5 * time.Minute
+	maxActivityBuckets     = 10
 	unknownClientLabel     = "Other"
 	unknownDomainLabel     = "Unknown"
 	defaultPolicyLabel     = "DIRECT"
@@ -59,6 +61,7 @@ type ActivitySnapshot struct {
 	ProxyBytes        int64               `json:"proxy_bytes"`
 	ActiveConnections int                 `json:"active_connections"`
 	Connections       []ConnectionSummary `json:"connections"`
+	RecentConnections []ConnectionSummary `json:"recent_connections"`
 	ByClient          []TrafficBucket     `json:"by_client"`
 	ByDomain          []TrafficBucket     `json:"by_domain"`
 	ByPolicy          []TrafficBucket     `json:"by_policy"`
@@ -100,16 +103,17 @@ func (m *Manager) Activity() ActivitySnapshot {
 
 	active := tm.Connections()
 	closed := tm.ClosedConnections()
-	return buildActivitySnapshot(true, totalUp, totalDown, upRate, downRate, active, closed)
+	return buildActivitySnapshot(now, true, totalUp, totalDown, upRate, downRate, active, closed)
 }
 
 func emptyActivitySnapshot(running bool) ActivitySnapshot {
 	return ActivitySnapshot{
-		Running:     running,
-		Connections: []ConnectionSummary{},
-		ByClient:    []TrafficBucket{},
-		ByDomain:    []TrafficBucket{},
-		ByPolicy:    []TrafficBucket{},
+		Running:           running,
+		Connections:       []ConnectionSummary{},
+		RecentConnections: []ConnectionSummary{},
+		ByClient:          []TrafficBucket{},
+		ByDomain:          []TrafficBucket{},
+		ByPolicy:          []TrafficBucket{},
 	}
 }
 
@@ -135,6 +139,7 @@ func computeTrafficRates(
 }
 
 func buildActivitySnapshot(
+	now time.Time,
 	running bool,
 	totalUp, totalDown, upRate, downRate int64,
 	active, closed []*trafficontrol.TrackerMetadata,
@@ -148,9 +153,9 @@ func buildActivitySnapshot(
 	clientAgg := make(map[string]*TrafficBucket)
 	domainAgg := make(map[string]*TrafficBucket)
 	policyAgg := make(map[string]*TrafficBucket)
-	seen := make(map[uuid.UUID]struct{}, len(active)+len(closed))
+	seen := make(map[uuid.UUID]struct{}, len(active)+min(len(closed), maxRecentConnections))
 
-	activeList := make([]ConnectionSummary, 0, len(active))
+	activeList := make([]ConnectionSummary, 0, min(len(active), maxActivityConnections))
 	for _, meta := range active {
 		if meta == nil || isInternalTraffic(meta) {
 			continue
@@ -162,6 +167,7 @@ func buildActivitySnapshot(
 		accumulateTraffic(&snap, clientAgg, domainAgg, policyAgg, meta, summary)
 	}
 
+	recentList := make([]ConnectionSummary, 0, min(len(closed), maxRecentConnections))
 	for _, meta := range closed {
 		if meta == nil || isInternalTraffic(meta) {
 			continue
@@ -169,9 +175,14 @@ func buildActivitySnapshot(
 		if _, dup := seen[meta.ID]; dup {
 			continue
 		}
+		// 超过时间窗口的已关闭连接提前跳过，避免不必要的摘要分配与策略链克隆。
+		if !now.IsZero() && !meta.CreatedAt.IsZero() && now.Sub(meta.CreatedAt) > recentConnectionWindow {
+			continue
+		}
 		seen[meta.ID] = struct{}{}
 
 		summary := summarizeConnection(meta)
+		recentList = append(recentList, summary)
 		accumulateTraffic(&snap, clientAgg, domainAgg, policyAgg, meta, summary)
 	}
 
@@ -184,11 +195,22 @@ func buildActivitySnapshot(
 		return strings.Compare(b.Start, a.Start)
 	})
 
+	slices.SortFunc(recentList, func(a, b ConnectionSummary) int {
+		if a.Start != b.Start {
+			return strings.Compare(b.Start, a.Start)
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+
 	snap.ActiveConnections = len(activeList)
 	if len(activeList) > maxActivityConnections {
 		activeList = activeList[:maxActivityConnections]
 	}
+	if len(recentList) > maxRecentConnections {
+		recentList = recentList[:maxRecentConnections]
+	}
 	snap.Connections = activeList
+	snap.RecentConnections = recentList
 	snap.ByClient = sortAndCapBuckets(clientAgg, maxActivityBuckets)
 	snap.ByDomain = sortAndCapBuckets(domainAgg, maxActivityBuckets)
 	snap.ByPolicy = sortAndCapBuckets(policyAgg, maxActivityBuckets)

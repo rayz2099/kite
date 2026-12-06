@@ -51,6 +51,7 @@ import {
   type RuleSetState,
 } from "../api/kite";
 import { GlassSwitch } from "../components/GlassSwitch";
+import { RouteTestBar } from "../components/RouteTestBar";
 import { useI18n, type Locale, type MessageKey } from "../i18n";
 
 type RulesTab = "routing" | "rulesets" | "dns";
@@ -688,6 +689,9 @@ export function RulesPage({ onError }: RulesPageProps) {
           })}
         </div>
       </header>
+
+      {/* Surge 风格顶部实时路由诊断测试条 */}
+      <RouteTestBar />
 
       {loading ? (
         <div className="glass-card flex items-center justify-center rounded-2xl py-12 text-[var(--text-muted)]">

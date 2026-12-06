@@ -30,6 +30,8 @@ const (
 	PathPoliciesTest = "/v1/policies/test"
 	// PathActivity 为获取实时流量速率、活跃连接与聚合统计的端点。
 	PathActivity = "/v1/activity"
+	// PathRouteMatch 为执行实时路由规则匹配与 DNS 解析诊断的端点。
+	PathRouteMatch = "/v1/route/match"
 )
 
 var (
@@ -157,9 +159,33 @@ type ActivityResponse struct {
 	ProxyBytes        int64               `json:"proxy_bytes"`
 	ActiveConnections int                 `json:"active_connections"`
 	Connections       []ConnectionSummary `json:"connections"`
+	RecentConnections []ConnectionSummary `json:"recent_connections"`
 	ByClient          []TrafficBucket     `json:"by_client"`
 	ByDomain          []TrafficBucket     `json:"by_domain"`
 	ByPolicy          []TrafficBucket     `json:"by_policy"`
+}
+
+// RouteMatchRequest 指定实时路由诊断的目标地址、端口与传输协议。
+type RouteMatchRequest struct {
+	Target  string `json:"target"`
+	Port    uint16 `json:"port,omitempty"`
+	Network string `json:"network,omitempty"`
+}
+
+// RouteMatchResponse 返回实时路由规则命中、策略链展开与 DNS 解析诊断结果。
+type RouteMatchResponse struct {
+	Target      string   `json:"target"`
+	Host        string   `json:"host"`
+	Port        uint16   `json:"port"`
+	Network     string   `json:"network"`
+	Mode        string   `json:"mode"`
+	MatchedRule string   `json:"matched_rule"`
+	Action      string   `json:"action"`
+	Outbound    string   `json:"outbound"`
+	Chain       []string `json:"chain"`
+	ResolvedIPs []string `json:"resolved_ips"`
+	DNSError    string   `json:"dns_error,omitempty"`
+	ElapsedMs   int64    `json:"elapsed_ms"`
 }
 
 // Handler 定义 IPC 控制面消费侧接口，使传输层与 Helper 业务实现解耦。
@@ -175,4 +201,5 @@ type Handler interface {
 	SelectOutbound(ctx context.Context, req SelectRequest) error
 	URLTest(ctx context.Context, req URLTestRequest) (URLTestResponse, error)
 	Activity(ctx context.Context) (ActivityResponse, error)
+	MatchRoute(ctx context.Context, req RouteMatchRequest) (RouteMatchResponse, error)
 }

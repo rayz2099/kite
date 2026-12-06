@@ -420,6 +420,11 @@ func (s *KiteService) ApplySubscription(ctx context.Context, id string) (CoreSta
 	if err := s.reloadOrStartCore(ctx, id, runtimeConfig, st.Mode); err != nil {
 		return CoreStatus{}, err
 	}
+	if st.SystemProxyEnabled {
+		if err := s.syncSystemProxy(ctx, true, st.MixedPort); err != nil {
+			return CoreStatus{}, err
+		}
+	}
 
 	s.notifyStateChanged()
 	return s.currentCoreStatus(ctx)

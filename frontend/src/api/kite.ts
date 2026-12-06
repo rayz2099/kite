@@ -12,6 +12,7 @@ import {
   type ItemStatus,
   type PolicyGroup,
   type Presets,
+  type RouteMatchResult,
   type RuleConfig,
   type RuleSetState,
   type RuleSetSyncSummary,
@@ -57,6 +58,7 @@ export type {
   ItemStatus,
   PolicyGroup,
   Presets,
+  RouteMatchResult,
   RuleConfig,
   RuleSetConfig,
   RuleSetState,
@@ -84,6 +86,15 @@ export type UpdateSubscriptionInput = AddSubscriptionInput;
 /** 读取当前 Core 的实时活动快照（速率、连接与流量分布）。 */
 export async function getActivity(): Promise<ActivitySnapshot> {
   return KiteService.activity();
+}
+
+/** 对运行中的 Core 发起实时路由匹配与 DNS 解析诊断。 */
+export async function matchRoute(
+  target: string,
+  port = 0,
+  network = "tcp",
+): Promise<RouteMatchResult> {
+  return KiteService.matchRoute(target, port, network);
 }
 
 /** 读取当前完整运行态，供页面初始化与变更后同步。 */

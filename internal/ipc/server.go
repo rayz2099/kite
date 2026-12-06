@@ -58,6 +58,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT "+PathPoliciesSelect, s.handleSelectOutbound)
 	s.mux.HandleFunc("POST "+PathPoliciesTest, s.handleURLTest)
 	s.mux.HandleFunc("GET "+PathActivity, s.handleActivity)
+	s.mux.HandleFunc("POST "+PathRouteMatch, s.handleRouteMatch)
 }
 
 // Serve 监听本地端点并处理控制请求，在 ctx 取消时执行有界优雅关机。
@@ -254,6 +255,9 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	if resp.Connections == nil {
 		resp.Connections = []ConnectionSummary{}
 	}
+	if resp.RecentConnections == nil {
+		resp.RecentConnections = []ConnectionSummary{}
+	}
 	if resp.ByClient == nil {
 		resp.ByClient = []TrafficBucket{}
 	}
@@ -262,6 +266,27 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	if resp.ByPolicy == nil {
 		resp.ByPolicy = []TrafficBucket{}
+	}
+	s.writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleRouteMatch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req RouteMatchRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		s.writeError(ctx, w, err)
+		return
+	}
+	resp, err := s.handler.MatchRoute(ctx, req)
+	if err != nil {
+		s.writeError(ctx, w, err)
+		return
+	}
+	if resp.Chain == nil {
+		resp.Chain = []string{}
+	}
+	if resp.ResolvedIPs == nil {
+		resp.ResolvedIPs = []string{}
 	}
 	s.writeJSON(w, http.StatusOK, resp)
 }

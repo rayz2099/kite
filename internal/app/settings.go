@@ -174,11 +174,13 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 		normalized.SystemProxyEnabled != current.SystemProxyEnabled ||
 		normalized.AllowLAN != current.AllowLAN ||
 		normalized.MixedPort != current.MixedPort
+	sysProxyChanged := normalized.SystemProxyEnabled != current.SystemProxyEnabled ||
+		(normalized.SystemProxyEnabled && normalized.MixedPort != current.MixedPort)
 	modeChanged := normalized.Mode != current.Mode
 	themeChanged := normalized.Theme != current.Theme
 	logLevelChanged := normalized.LogLevel != current.LogLevel
 
-	if err := s.applyRuntimeSettingsIfRunning(ctx, normalized, proxyChanged, modeChanged); err != nil {
+	if err := s.applyRuntimeSettingsIfRunning(ctx, normalized, proxyChanged, modeChanged, sysProxyChanged); err != nil {
 		return Settings{}, err
 	}
 
@@ -217,7 +219,7 @@ func (s *KiteService) SetSystemProxyEnabled(ctx context.Context, enabled bool) (
 	next := st
 	next.SystemProxyEnabled = enabled
 
-	if err := s.applyRuntimeSettingsIfRunning(ctx, next, true, false); err != nil {
+	if err := s.applyRuntimeSettingsIfRunning(ctx, next, true, false, true); err != nil {
 		return CoreStatus{}, err
 	}
 
@@ -282,13 +284,17 @@ func (s *KiteService) applyRuntimeSettingsIfRunning(
 	st profile.State,
 	proxyChanged bool,
 	modeChanged bool,
+	sysProxyChanged bool,
 ) error {
-	if !proxyChanged && !modeChanged {
+	if !proxyChanged && !modeChanged && !sysProxyChanged {
 		return nil
 	}
 
 	helperStatus, statusErr := s.ipc.Status(ctx)
 	if statusErr != nil || !helperStatus.Running {
+		if sysProxyChanged && !st.SystemProxyEnabled {
+			return s.syncSystemProxy(ctx, false, st.MixedPort)
+		}
 		return nil
 	}
 
@@ -308,7 +314,19 @@ func (s *KiteService) applyRuntimeSettingsIfRunning(
 		if err := s.ipc.ReloadCore(ctx, req); err != nil {
 			return fmt.Errorf("reload core: %w", err)
 		}
-		return s.syncModeToHelper(ctx, st.Mode)
+		if err := s.syncModeToHelper(ctx, st.Mode); err != nil {
+			return err
+		}
+		if sysProxyChanged {
+			return s.syncSystemProxy(ctx, st.SystemProxyEnabled, st.MixedPort)
+		}
+		return nil
+	}
+
+	if sysProxyChanged {
+		if err := s.syncSystemProxy(ctx, st.SystemProxyEnabled, st.MixedPort); err != nil {
+			return err
+		}
 	}
 
 	if modeChanged {

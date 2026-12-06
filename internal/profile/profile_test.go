@@ -481,6 +481,36 @@ func TestSynthesizeLocalOverridesWin(t *testing.T) {
 			wantMixedPort:   17890,
 			wantMode:        "global",
 		},
+		{
+			name: "linux template forces set_system_proxy false even when enabled",
+			opts: SynthOptions{
+				Platform:           "linux",
+				TUNEnabled:         true,
+				SystemProxyEnabled: true,
+				MixedPort:          17890,
+				Mode:               "rule",
+				Nodes:              sampleNodes,
+			},
+			wantTUN:         true,
+			wantSystemProxy: false,
+			wantMixedPort:   17890,
+			wantMode:        "rule",
+		},
+		{
+			name: "linux native forces set_system_proxy false even when enabled",
+			opts: SynthOptions{
+				Platform:           "linux",
+				TUNEnabled:         false,
+				SystemProxyEnabled: true,
+				MixedPort:          2088,
+				Mode:               "direct",
+				NativeConfig:       nativeWithDefaults,
+			},
+			wantTUN:         false,
+			wantSystemProxy: false,
+			wantMixedPort:   2088,
+			wantMode:        "direct",
+		},
 	}
 
 	for _, tc := range tests {

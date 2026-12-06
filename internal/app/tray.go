@@ -21,18 +21,30 @@ const (
 	traySpeedTimeout  = 2 * time.Second
 )
 
+// trayTarget 抽象原生系统托盘句柄，便于在不启动 GUI 事件循环的单元测试中验证标题、悬浮提示与菜单刷新。
+type trayTarget interface {
+	SetTitle(title string)
+	SetToolTip(tip string)
+	SetMenu(menu *mygo.Menu)
+	Destroy()
+}
+
+var _ trayTarget = (*mygo.Tray)(nil)
+
 // TrayController 托管系统托盘 / macOS 菜单栏的原生交互与菜单状态刷新。
 type TrayController struct {
-	tray       *mygo.Tray
+	tray       trayTarget
 	svc        *KiteService
 	logger     *slog.Logger
 	showWindow func()
 	quitUI     func()
 
-	mu     sync.Mutex
-	wg     sync.WaitGroup
-	ctx    context.Context
-	cancel context.CancelFunc
+	mu         sync.Mutex
+	wg         sync.WaitGroup
+	ctx        context.Context
+	cancel     context.CancelFunc
+	statusItem *mygo.MenuItem
+	baseStatus string
 }
 
 // NewTrayController 创建系统托盘并绑定核心服务回调，供用户在不打开主窗口时快速切换代理状态。
@@ -105,7 +117,12 @@ func (t *TrayController) Refresh(ctx context.Context) {
 	}
 
 	tip := formatTrayTitle(state.Core)
-	menu := t.buildMenu(state)
+	menu, statusItem, baseStatus := t.buildMenu(state)
+	t.mu.Lock()
+	t.statusItem = statusItem
+	t.baseStatus = baseStatus
+	t.mu.Unlock()
+
 	t.tray.SetToolTip(tip)
 	t.tray.SetMenu(menu)
 	t.updateSpeedTitle(ctx)
@@ -139,18 +156,43 @@ func (t *TrayController) startSpeedLoop() {
 }
 
 func (t *TrayController) updateSpeedTitle(ctx context.Context) {
+	t.mu.Lock()
+	statusItem := t.statusItem
+	baseStatus := t.baseStatus
+	t.mu.Unlock()
+
 	settings, err := t.svc.GetSettings(ctx)
 	if err != nil || !settings.ShowTraySpeed {
-		t.tray.SetTitle("")
+		t.applyTraySpeed("", statusItem, baseStatus)
 		return
 	}
 
 	snap, err := t.svc.Activity(ctx)
 	if err != nil || !snap.Running {
-		t.tray.SetTitle("")
+		t.applyTraySpeed("", statusItem, baseStatus)
 		return
 	}
-	t.tray.SetTitle(formatTraySpeed(snap.DownloadRate, snap.UploadRate))
+	speed := formatTraySpeed(snap.DownloadRate, snap.UploadRate)
+	t.applyTraySpeed(speed, statusItem, baseStatus)
+}
+
+// applyTraySpeed 同步更新托盘内联标题、悬浮提示以及菜单顶部状态项；
+// 在 Linux KDE StatusNotifierItem 默认隐藏内联文字时，悬浮提示与展开菜单仍可实时展示网速。
+func (t *TrayController) applyTraySpeed(speed string, statusItem *mygo.MenuItem, baseStatus string) {
+	if speed == "" {
+		t.tray.SetTitle("")
+		t.tray.SetToolTip("Kite")
+		if statusItem != nil && baseStatus != "" {
+			statusItem.SetLabel(baseStatus)
+		}
+		return
+	}
+
+	t.tray.SetTitle(speed)
+	t.tray.SetToolTip(formatTraySpeedToolTip(speed))
+	if statusItem != nil {
+		statusItem.SetLabel(formatStatusWithSpeed(baseStatus, speed))
+	}
 }
 
 // Close 取消所有未完成的托盘异步动作，等待协程退出并销毁原生托盘图标。
@@ -162,15 +204,16 @@ func (t *TrayController) Close() {
 	}
 }
 
-func (t *TrayController) buildMenu(state AppState) *mygo.Menu {
+func (t *TrayController) buildMenu(state AppState) (*mygo.Menu, *mygo.MenuItem, string) {
 	items := make([]*mygo.MenuItem, 0, 12+len(state.Groups))
 
 	statusLabel := formatStatusHeader(state.Core)
-	items = append(items, &mygo.MenuItem{
+	statusItem := &mygo.MenuItem{
 		ID:       "status",
 		Label:    statusLabel,
 		Disabled: true,
-	})
+	}
+	items = append(items, statusItem)
 
 	items = append(items, &mygo.MenuItem{
 		ID:    "open-dashboard",
@@ -240,7 +283,7 @@ func (t *TrayController) buildMenu(state AppState) *mygo.Menu {
 		},
 	})
 
-	return mygo.NewMenu(items)
+	return mygo.NewMenu(items), statusItem, statusLabel
 }
 
 func (t *TrayController) buildModeItems(currentMode string) []*mygo.MenuItem {
@@ -359,6 +402,20 @@ func formatCompactRate(bytesPerSec int64) string {
 	default:
 		return fmt.Sprintf("%dB", bytesPerSec)
 	}
+}
+
+func formatTraySpeedToolTip(speed string) string {
+	return "Kite · " + speed
+}
+
+func formatStatusWithSpeed(baseStatus, speed string) string {
+	if speed == "" {
+		return baseStatus
+	}
+	if baseStatus == "" {
+		return speed
+	}
+	return fmt.Sprintf("%s · %s", baseStatus, speed)
 }
 
 func formatTrayTitle(core CoreStatus) string {

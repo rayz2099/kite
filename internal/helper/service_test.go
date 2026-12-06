@@ -21,9 +21,10 @@ type fakeCoreController struct {
 	profileID string
 	stopCalls int
 	policies  []ipc.PolicyGroup
-	delays    map[string]uint16
-	activity  ipc.ActivityResponse
-	err       error
+	delays     map[string]uint16
+	activity   ipc.ActivityResponse
+	routeMatch ipc.RouteMatchResponse
+	err        error
 }
 
 var _ helper.CoreController = (*fakeCoreController)(nil)
@@ -131,6 +132,28 @@ func (f *fakeCoreController) Activity(_ context.Context) (ipc.ActivityResponse, 
 	return resp, nil
 }
 
+func (f *fakeCoreController) MatchRoute(
+	_ context.Context,
+	target string,
+	port uint16,
+	network string,
+) (ipc.RouteMatchResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return ipc.RouteMatchResponse{}, f.err
+	}
+	resp := f.routeMatch
+	resp.Target = target
+	if port != 0 {
+		resp.Port = port
+	}
+	if network != "" {
+		resp.Network = network
+	}
+	return resp, nil
+}
+
 func tempHelperSocket(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "kite-helper-*")
@@ -204,6 +227,13 @@ func TestServiceValidation(t *testing.T) {
 			call: func(ctx context.Context) error {
 				_, testErr := svc.URLTest(ctx, ipc.URLTestRequest{})
 				return testErr
+			},
+		},
+		{
+			name: "MatchRouteMissingTarget",
+			call: func(ctx context.Context) error {
+				_, matchErr := svc.MatchRoute(ctx, ipc.RouteMatchRequest{Target: "   "})
+				return matchErr
 			},
 		},
 	}
@@ -299,6 +329,18 @@ func TestRunLifecycleAndShutdownStopsCore(t *testing.T) {
 	}
 	if !actResp.Running {
 		t.Fatalf("Activity().Running = false, want true")
+	}
+
+	matchResp, err := client.MatchRoute(reqCtx, ipc.RouteMatchRequest{
+		Target:  "example.com",
+		Port:    443,
+		Network: "tcp",
+	})
+	if err != nil {
+		t.Fatalf("MatchRoute() failed: %v", err)
+	}
+	if matchResp.Target != "example.com" || matchResp.Port != 443 || matchResp.Network != "tcp" {
+		t.Fatalf("unexpected MatchRoute() response: %+v", matchResp)
 	}
 
 	cancel()

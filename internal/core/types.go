@@ -18,6 +18,8 @@ var (
 	ErrNotSelectable = errors.New("policy group is not selectable")
 	// ErrInvalidMode 表示目标出站模式不在当前配置声明的模式列表中。
 	ErrInvalidMode = errors.New("invalid outbound mode")
+	// ErrInvalidTarget 表示路由诊断目标地址、端口或协议参数非法。
+	ErrInvalidTarget = errors.New("invalid route match target")
 )
 
 // Status 描述 Core 当前的运行态快照，供 GUI 与 Helper IPC 统一展示状态。

@@ -482,7 +482,13 @@ func stringsToAnySlice(src []string) []any {
 // applyLocalOverrides 确保客户端本地设置（系统代理、局域网共享、混合端口与默认路由模式）始终优先覆盖订阅配置中的默认值。
 func applyLocalOverrides(doc map[string]any, opts SynthOptions) {
 	if mixed := findMixedInbound(doc); mixed != nil {
-		mixed["set_system_proxy"] = opts.SystemProxyEnabled
+		// Linux 下 kite-helper 以 root 运行，sing-box 拒绝以 root 设置桌面用户会话的系统代理，
+		// 因此始终关闭 Core 内置系统代理，改由非特权 GUI 进程在桌面会话内写入 KDE/GNOME 配置。
+		if strings.EqualFold(strings.TrimSpace(opts.Platform), "linux") {
+			mixed["set_system_proxy"] = false
+		} else {
+			mixed["set_system_proxy"] = opts.SystemProxyEnabled
+		}
 		if opts.AllowLAN {
 			mixed["listen"] = "0.0.0.0"
 		} else {

@@ -29,18 +29,21 @@ type stubHandler struct {
 	policies    []ipc.PolicyGroup
 	policiesErr error
 	selectErr   error
-	urlTestResp  ipc.URLTestResponse
-	urlTestErr   error
-	activityResp ipc.ActivityResponse
-	activityErr  error
+	urlTestResp    ipc.URLTestResponse
+	urlTestErr     error
+	activityResp   ipc.ActivityResponse
+	activityErr    error
+	routeMatchResp ipc.RouteMatchResponse
+	routeMatchErr  error
 
-	lastStart    ipc.StartRequest
-	lastReload   ipc.StartRequest
-	lastValidate ipc.ValidateRequest
-	lastMode     ipc.ModeRequest
-	lastSelect   ipc.SelectRequest
-	lastURLTest  ipc.URLTestRequest
-	stopCalls    int
+	lastStart      ipc.StartRequest
+	lastReload     ipc.StartRequest
+	lastValidate   ipc.ValidateRequest
+	lastMode       ipc.ModeRequest
+	lastSelect     ipc.SelectRequest
+	lastURLTest    ipc.URLTestRequest
+	lastRouteMatch ipc.RouteMatchRequest
+	stopCalls      int
 }
 
 var _ ipc.Handler = (*stubHandler)(nil)
@@ -116,6 +119,13 @@ func (h *stubHandler) Activity(_ context.Context) (ipc.ActivityResponse, error) 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.activityResp, h.activityErr
+}
+
+func (h *stubHandler) MatchRoute(_ context.Context, req ipc.RouteMatchRequest) (ipc.RouteMatchResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastRouteMatch = req
+	return h.routeMatchResp, h.routeMatchErr
 }
 
 func tempSocketPath(t *testing.T) string {
@@ -463,6 +473,20 @@ func TestActivityRoundTrip(t *testing.T) {
 				Start:    "2026-12-04T12:00:00Z",
 			},
 		},
+		RecentConnections: []ipc.ConnectionSummary{
+			{
+				ID:       "conn-closed-1",
+				Host:     "example.com",
+				Process:  "curl",
+				Rule:     "final",
+				Outbound: "direct",
+				Chain:    []string{"direct"},
+				Network:  "tcp",
+				Upload:   100,
+				Download: 200,
+				Start:    "2026-12-04T11:59:00Z",
+			},
+		},
 		ByClient: []ipc.TrafficBucket{{Name: "Safari", Upload: 1000, Download: 4000, Total: 5000, Connections: 1}},
 		ByDomain: []ipc.TrafficBucket{{Name: "github.com", Upload: 1000, Download: 4000, Total: 5000, Connections: 1}},
 		ByPolicy: []ipc.TrafficBucket{{Name: "HK-01", Upload: 1000, Download: 4000, Total: 5000, Connections: 1}},
@@ -496,5 +520,98 @@ func TestActivityRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Activity() = %#v, want %#v", got, want)
+	}
+}
+
+func TestRouteMatchRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		req        ipc.RouteMatchRequest
+		resp       ipc.RouteMatchResponse
+		handlerErr error
+		wantStatus int
+	}{
+		{
+			name: "matched domain route",
+			req:  ipc.RouteMatchRequest{Target: "https://api.github.com", Port: 443, Network: "tcp"},
+			resp: ipc.RouteMatchResponse{
+				Target:      "https://api.github.com",
+				Host:        "api.github.com",
+				Port:        443,
+				Network:     "tcp",
+				Mode:        "rule",
+				MatchedRule: "domain_suffix=github.com => route(proxy)",
+				Action:      "route",
+				Outbound:    "HK-01",
+				Chain:       []string{"proxy", "HK-01"},
+				ResolvedIPs: []string{"140.82.121.6"},
+				ElapsedMs:   12,
+			},
+		},
+		{
+			name:       "invalid request error",
+			req:        ipc.RouteMatchRequest{Target: ""},
+			handlerErr: ipc.ErrInvalidRequest,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "core not running conflict",
+			req:        ipc.RouteMatchRequest{Target: "example.com"},
+			handlerErr: ipc.ErrNotRunning,
+			wantStatus: http.StatusConflict,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			sock := tempSocketPath(t)
+			h := &stubHandler{
+				routeMatchResp: tc.resp,
+				routeMatchErr:  tc.handlerErr,
+			}
+			srv := ipc.NewServer(sock, h, nil)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				_ = srv.Serve(ctx)
+			}()
+
+			client := ipc.NewClient(sock)
+			defer client.CloseIdleConnections()
+
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				if err := client.Ping(context.Background()); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("server did not become reachable")
+				}
+				time.Sleep(15 * time.Millisecond)
+			}
+
+			got, err := client.MatchRoute(context.Background(), tc.req)
+			if tc.wantStatus != 0 {
+				var apiErr *ipc.APIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != tc.wantStatus {
+					t.Fatalf("MatchRoute() err = %v, want status %d", err, tc.wantStatus)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("MatchRoute() unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.resp) {
+				t.Fatalf("MatchRoute() = %#v, want %#v", got, tc.resp)
+			}
+			if !reflect.DeepEqual(h.lastRouteMatch, tc.req) {
+				t.Fatalf("handler received req = %#v, want %#v", h.lastRouteMatch, tc.req)
+			}
+		})
 	}
 }

@@ -19,11 +19,14 @@ English | [简体中文](./README.zh-CN.md)
 
 ## Features
 
-- **Local-First TUN & System Proxy Takeover**
-  Independent `TUN` and `System Proxy` toggles with a configurable `Mixed Port` (default `1088`). Local proxy settings always override subscription defaults, and toggling `TUN` preserves your active profile state losslessly.
+- **Local-First TUN, System Proxy & Allow LAN Takeover**
+  Independent `TUN`, `System Proxy`, and `Allow LAN` (`0.0.0.0`) toggles with a configurable `Mixed Port` (default `1088`). Local proxy settings always override subscription defaults, and toggling `TUN` preserves your active profile state losslessly.
 
-- **Embedded `sing-box` Core & Privileged Helper Isolation**
-  Runs an embedded `sing-box` core inside a dedicated privileged Helper daemon (macOS `launchd` LaunchDaemon / Windows Service). Requires one-time elevation during installation, eliminates repeated privilege prompts on daily TUN toggles, and keeps connections alive after closing the GUI window.
+- **Full macOS / Windows / Linux Privileged Helper Isolation**
+  Runs an embedded `sing-box` core inside a dedicated privileged Helper daemon — macOS `launchd` LaunchDaemon, Windows SCM Service over Named Pipe IPC, and Linux `systemd` service installed via `pkexec` (with KDE/GNOME user-session system proxy integration). Requires one-time elevation during installation, eliminates repeated privilege prompts on daily TUN toggles, and keeps connections alive after closing the GUI window.
+
+- **Built-In Zero-Config Rule / RuleSet / Split-DNS Engine**
+  Includes curated routing presets (CN Direct, Private Direct, Block QUIC, AI Proxy, Ad Block), top-priority custom rules, and custom RuleSets. Caches `.srs` rule-set binaries locally with daily GitHub Actions `rulesets-latest` sync and a Direct/Proxy download detour toggle, alongside Split DoH DNS, custom Hosts overrides, and a one-click Kite Rules toggle for native `sing-box` JSON profiles.
 
 - **Pure-Go Subscription Engine**
   Fetches subscriptions over HTTP/HTTPS (Direct or via Proxy) as well as local files. Natively parses Clash YAML, SIP008, URI schemes (`ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`, `anytls://`), and native `sing-box` JSON with automatic info-node filtering and a **Draft -> Validate -> Atomic Apply** workflow that never interrupts a running core on invalid configs.
@@ -31,11 +34,11 @@ English | [简体中文](./README.zh-CN.md)
 - **Smart Dynamic Interface Routing**
   Supports `auto:wireguard`, `auto:tailscale`, and `auto:cidr:<CIDR>` in outbound `bind_interface`, with background interface detection and automatic core hot-reload whenever VPN `utun` interface indices change.
 
-- **Real-Time Activity Telemetry**
-  Powered by `sing-box` `TrafficManager`, tracking real-time upload/download throughput, active connections, Direct vs. Proxy traffic split, and `Client / Domain / Policy` traffic breakdown.
+- **Real-Time Telemetry, Connections Inspector & Route Test**
+  Powered by `sing-box` `TrafficManager` for live throughput, Direct vs. Proxy split, and `Client / Domain / Policy` breakdown. Includes a searchable Live Connections Inspector (active + 5-minute recent connections) with one-click Direct/Proxy/Reject rule creation, plus a live domain/IP Route & DNS Test matcher.
 
-- **Cross-Platform Installers, Updates & Diagnostics**
-  Ships native installers for macOS (`.dmg`), Windows (NSIS `-setup.exe`), and Linux (`.deb`), with built-in GitHub Releases update checks and structured file logging for diagnostics.
+- **Cross-Platform Installers, SHA-256 Auto-Updater & Diagnostics**
+  Ships native installers for macOS (`.dmg`), Windows (NSIS `-setup.exe`), and Linux (`.deb`), with scheduled and manual in-app auto-updates verified by SHA-256 via GitHub Releases Atom feeds and structured file logging for diagnostics.
 
 ---
 
@@ -49,17 +52,17 @@ flowchart LR
         GUI["kite (GUI + Tray)<br/>mygo WebView · React/TS<br/>Subscriptions & Profiles"]
     end
 
-    IPC["Local IPC<br/>macOS/Linux: Unix Socket<br/>Windows: Local Transport"]
+    IPC["Local IPC<br/>macOS/Linux: Unix Socket<br/>Windows: Named Pipe"]
 
     subgraph Priv["Privileged Daemon / Service"]
-        Helper["kite-helper<br/>macOS LaunchDaemon · Windows Service<br/>Embedded sing-box Core · TUN · TrafficManager"]
+        Helper["kite-helper<br/>macOS LaunchDaemon · Windows SCM · Linux systemd<br/>Embedded sing-box Core · TUN · TrafficManager"]
     end
 
     GUI <--> IPC <--> Helper
 ```
 
 - **`kite`** (`cmd/kite`): Standard-privilege desktop app hosting the WebView UI, native Menu Bar / System Tray controls, subscription engine, and profile management.
-- **`kite-helper`** (`cmd/kite-helper`): Privileged background daemon (macOS `launchd` LaunchDaemon / Windows Service) embedding the `sing-box` core, owning TUN device setup, core lifecycle, and live telemetry.
+- **`kite-helper`** (`cmd/kite-helper`): Privileged background daemon (macOS `launchd` LaunchDaemon / Windows SCM Service / Linux `systemd` service) embedding the `sing-box` core, owning TUN device setup, core lifecycle, and live telemetry.
 
 ---
 

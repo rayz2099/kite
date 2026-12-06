@@ -149,6 +149,15 @@ func (c *Client) Activity(ctx context.Context) (ActivityResponse, error) {
 	return resp, nil
 }
 
+// MatchRoute 请求 Helper 对目标地址执行实时路由规则匹配与 DNS 解析诊断。
+func (c *Client) MatchRoute(ctx context.Context, req RouteMatchRequest) (RouteMatchResponse, error) {
+	var resp RouteMatchResponse
+	if err := c.doJSON(ctx, http.MethodPost, PathRouteMatch, req, &resp); err != nil {
+		return RouteMatchResponse{}, fmt.Errorf("ipc match route: %w", err)
+	}
+	return resp, nil
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respBody any) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
