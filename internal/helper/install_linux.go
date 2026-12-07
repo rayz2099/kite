@@ -77,6 +77,20 @@ func Uninstall(ctx context.Context) error {
 }
 
 func runPkexecShell(ctx context.Context, shellCmd string) error {
+	// 无头 SSH 等已具备 root 权限（如 sudo kite helper install）时直接执行，免去不存在的图形 Polkit 弹窗。
+	if os.Geteuid() == 0 {
+		cmd := exec.CommandContext(ctx, "sh", "-c", shellCmd)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg != "" {
+				return fmt.Errorf("sh (%s): %w", msg, err)
+			}
+			return fmt.Errorf("sh: %w", err)
+		}
+		return nil
+	}
+
 	// GUI 进程没有控制终端 /dev/tty，禁用 pkexec 内置文本回退代理，
 	// 仅走桌面会话的图形 Polkit Agent，避免无代理时返回晦涩的 /dev/tty 打开失败。
 	cmd := exec.CommandContext(ctx, "pkexec", "--disable-internal-agent", "sh", "-c", shellCmd)

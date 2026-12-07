@@ -13,9 +13,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fsnotify/fsnotify"
 
 	"github.com/rayz2099/kite/frontend"
 	"github.com/rayz2099/kite/internal/app"
+	"github.com/rayz2099/kite/internal/cli"
+	"github.com/rayz2099/kite/internal/desktop"
 	"github.com/rayz2099/kite/internal/ipc"
 	"github.com/rayz2099/kite/internal/logging"
 	"github.com/rayz2099/kite/internal/profile"
@@ -30,7 +33,7 @@ const (
 	minHeight    = 560
 )
 
-var appVersion = "0.0.7"
+var appVersion = "0.0.8"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -40,6 +43,11 @@ func main() {
 }
 
 func run(args []string) error {
+	// 带有任意子命令或 --help/--version 时直接走无头 CLI，避免抢占桌面单实例锁或初始化 WebView。
+	if cli.ShouldRunCLI(args) {
+		return cli.Execute(args, cli.Options{Version: appVersion})
+	}
+
 	fs := flag.NewFlagSet("kite", flag.ContinueOnError)
 	socketAddr := fs.String("socket", ipc.DefaultEndpoint, "local IPC endpoint of kite-helper")
 	dataDir := fs.String("data-dir", "", "directory for profiles and subscriptions")
@@ -101,7 +109,7 @@ func run(args []string) error {
 	}
 
 	var mainWin *mygo.Window
-	desktop := desktopRuntime{
+	desktopRT := desktopRuntime{
 		parentWindow: func() *mygo.Window {
 			if mainWin != nil && !mainWin.IsDestroyed() {
 				return mainWin
@@ -123,7 +131,7 @@ func run(args []string) error {
 		GUILogPath:    guiLogPath,
 		HelperLogPath: helperLogPath,
 		SetLogLevel:   logMgr.SetLevel,
-		Desktop:       desktop,
+		Desktop:       desktopRT,
 	}
 	svc, err := app.NewKiteService(svcCfg)
 	if err != nil {
@@ -138,13 +146,13 @@ func run(args []string) error {
 	mygo.BindAs("KiteService", svc)
 
 	// 在启动主事件循环前应用持久化主题，避免首屏窗口出现明暗闪烁。
-	mygo.Theme.SetSource(app.ToThemeSource(initialState.Theme))
+	mygo.Theme.SetSource(desktop.ToThemeSource(initialState.Theme))
 
 	appCtx, cancelApp := context.WithCancel(context.Background())
 	defer cancelApp()
 
 	var bgWG sync.WaitGroup
-	var trayCtrl *app.TrayController
+	var trayCtrl *desktop.TrayController
 
 	showMainWindow := func() {
 		if mainWin == nil || mainWin.IsDestroyed() {
@@ -166,13 +174,19 @@ func run(args []string) error {
 			}
 		})
 
-		ctrl, trayErr := app.NewTrayController(appCtx, svc, logger, showMainWindow, quitUI)
+		ctrl, trayErr := desktop.NewTrayController(appCtx, svc, logger, showMainWindow, quitUI)
 		if trayErr != nil {
 			logger.Error("init system tray", slog.Any("err", trayErr))
 			return
 		}
 		trayCtrl = ctrl
 		app.RegisterStateHook(svc, ctrl.RefreshAsync)
+
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			watchCLIReloads(appCtx, resolvedDir, svc, logger)
+		}()
 
 		bgWG.Add(1)
 		go func() {
@@ -290,7 +304,43 @@ func (desktopRuntime) SetOpenAtLogin(open bool) error {
 }
 
 func (desktopRuntime) SetThemeSource(theme string) {
-	mygo.Theme.SetSource(app.ToThemeSource(theme))
+	mygo.Theme.SetSource(desktop.ToThemeSource(theme))
+}
+
+// watchCLIReloads 监听数据目录下的 .gui-reload 触发文件，使 CLI 修改配置后运行中的桌面端与托盘能即时同步刷新。
+func watchCLIReloads(ctx context.Context, dataDir string, svc *app.KiteService, logger *slog.Logger) {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		logger.Warn("init cli reload watcher", slog.Any("err", err))
+		return
+	}
+	defer func() {
+		_ = watcher.Close()
+	}()
+
+	if err := watcher.Add(dataDir); err != nil {
+		logger.Warn("watch data dir for cli reload", slog.String("dir", dataDir), slog.Any("err", err))
+		return
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+			if filepath.Base(ev.Name) == cli.ReloadTriggerFile && ev.Has(fsnotify.Write|fsnotify.Create) {
+				svc.NotifyExternalChange()
+			}
+		case watchErr, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
+			logger.Warn("cli reload watcher error", slog.Any("err", watchErr))
+		}
+	}
 }
 
 func (desktopRuntime) OpenDir(ctx context.Context, dir string) error {

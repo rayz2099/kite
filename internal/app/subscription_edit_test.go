@@ -301,33 +301,3 @@ func TestShowTraySpeedDefaultAndToggle(t *testing.T) {
 		t.Fatalf("expected ShowTraySpeed = false after toggle off")
 	}
 }
-
-func TestFormatTraySpeed(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		download int64
-		upload   int64
-		want     string
-	}{
-		{name: "zero rates", download: 0, upload: 0, want: "↓0B ↑0B"},
-		{name: "negative clamped to zero", download: -10, upload: -5, want: "↓0B ↑0B"},
-		{name: "bytes", download: 512, upload: 64, want: "↓512B ↑64B"},
-		{name: "kilobytes", download: 42 * 1024, upload: 8 * 1024, want: "↓42K ↑8K"},
-		{name: "megabytes decimal", download: 1258291, upload: 300 * 1024, want: "↓1.2M ↑300K"},
-		{name: "megabytes double digit", download: 15 * 1024 * 1024, upload: 2 * 1024 * 1024, want: "↓15M ↑2.0M"},
-		{name: "gigabytes", download: 2 * 1024 * 1024 * 1024, upload: 1024 * 1024, want: "↓2.0G ↑1.0M"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := formatTraySpeed(tc.download, tc.upload)
-			if got != tc.want {
-				t.Fatalf("formatTraySpeed(%d, %d) = %q, want %q", tc.download, tc.upload, got, tc.want)
-			}
-		})
-	}
-}

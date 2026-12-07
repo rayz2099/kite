@@ -126,7 +126,7 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 	version := cmp.Or(strings.TrimSpace(cfg.Version), DefaultVersion)
 	desktop := cfg.Desktop
 	if desktop == nil {
-		desktop = mygoDesktopRuntime{}
+		desktop = noopDesktopRuntime{}
 	}
 	sysProxy := cfg.SystemProxy
 	if sysProxy == nil {
@@ -233,6 +233,11 @@ func RegisterStateHook(svc *KiteService, fn func()) {
 	svc.hookMu.Lock()
 	svc.onStateChange = fn
 	svc.hookMu.Unlock()
+}
+
+// NotifyExternalChange 通知外部观察者（如桌面托盘与前端订阅状态刷新）应用状态已由外部进程更新。
+func (s *KiteService) NotifyExternalChange() {
+	s.notifyStateChanged()
 }
 
 // GetState 聚合 Helper 运行态、策略组列表与订阅列表，即使 Helper 未运行也能安全返回本地视图。

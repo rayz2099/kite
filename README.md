@@ -40,7 +40,41 @@ English | [简体中文](./README.zh-CN.md)
   Powered by `sing-box` `TrafficManager` for live throughput, Direct vs. Proxy split, and `Client / Domain / Policy` breakdown. Includes a searchable Live Connections Inspector (active + 5-minute recent connections) with one-click Direct/Proxy/Reject rule creation, plus a live domain/IP Route & DNS Test matcher.
 
 - **Cross-Platform Installers, SHA-256 Auto-Updater & Diagnostics**
-  Ships native installers for macOS (`.dmg`), Windows (NSIS `-setup.exe`), and Linux (`.deb`), with scheduled and manual in-app auto-updates verified by SHA-256 via GitHub Releases Atom feeds and structured file logging for diagnostics.
+  Ships native installers for macOS (`.dmg`), Windows (NSIS `-setup.exe`), and Linux (`.deb` / `.rpm`), with scheduled and manual in-app auto-updates verified by SHA-256 via GitHub Releases Atom feeds and structured file logging for diagnostics.
+
+---
+
+## CLI Control
+
+Kite supports headless CLI control over every GUI capability without requiring the desktop window to be open (and automatically notifies a running GUI to refresh whenever state changes):
+
+- **Linux**: uses `/usr/bin/kite` directly (`sudo kite helper install` works headlessly over SSH).
+- **macOS**: run `/Applications/Kite.app/Contents/MacOS/Kite cli-install` once to link `/usr/local/bin/kite`.
+- **Windows**: bundled with `kite-cli.exe` (console entrypoint) in the installer directory.
+
+```bash
+# Status, core lifecycle & routing modes
+kite status
+kite start | stop | restart
+kite mode [rule|global|direct]
+kite tun [on|off]
+kite sysproxy [on|off]
+
+# Subscriptions, policy groups, rules, DNS & rule-sets
+kite sub list
+kite sub add --name my-sub --url https://example.com/sub.json
+kite sub refresh <id> && kite sub apply <id>
+kite policy list | select <group> <outbound> | test <group>
+kite rule list | test example.com --port 443
+kite dns get | set --strategy prefer_ipv4
+kite ruleset list | sync
+
+# Machine-readable JSON output, logs, updates & shell completions
+kite status -o json
+kite logs --source helper --limit 100
+kite update check | install
+kite completion fish | source   # also supports zsh and bash
+```
 
 ---
 
@@ -128,10 +162,13 @@ just build
 ```text
 .
 ├── cmd/
-│   ├── kite/              # Desktop GUI & tray entrypoint
+│   ├── kite/              # Desktop GUI, tray & headless CLI entrypoint
+│   ├── kite-cli/          # Standalone console CLI entrypoint (Windows/headless)
 │   └── kite-helper/       # Privileged helper daemon embedding sing-box
 ├── internal/
-│   ├── app/               # Application service & mygo bindings
+│   ├── app/               # Pure-Go application service
+│   ├── cli/               # Cobra CLI commands, formatters & tests
+│   ├── desktop/           # mygo system tray & native desktop adapters
 │   ├── core/              # Embedded sing-box lifecycle & dynamic interface routing
 │   ├── helper/            # Helper installation, management & IPC server
 │   ├── ipc/               # Local IPC protocol & transport

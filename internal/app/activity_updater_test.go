@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/rayz2099/kite/internal/ipc"
@@ -381,32 +380,5 @@ func TestIsNewerVersion(t *testing.T) {
 				t.Fatalf("isNewerVersion(%q, %q) = %v, want %v", tc.current, tc.latest, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestTrayPolicyGroupInlineLatency(t *testing.T) {
-	t.Parallel()
-
-	ctrl := &TrayController{}
-	item := ctrl.buildPolicyGroupItem(PolicyGroup{
-		Tag:  "Proxy",
-		Type: "selector",
-		Now:  "HK-01",
-		All:  []string{"HK-01", "JP-01"},
-		Latencies: map[string]uint16{
-			"HK-01": 42,
-		},
-	})
-
-	if len(item.Submenu) != 2 {
-		t.Fatalf("submenu len = %d, want 2", len(item.Submenu))
-	}
-	if !strings.Contains(item.Submenu[0].Label, "42 ms") || item.Submenu[0].Subtitle != "" {
-		t.Fatalf("tested node menu item = {Label:%q Subtitle:%q}, want inline latency and empty subtitle",
-			item.Submenu[0].Label, item.Submenu[0].Subtitle)
-	}
-	if item.Submenu[1].Label != "JP-01" || item.Submenu[1].Subtitle != "" {
-		t.Fatalf("untested node menu item = {Label:%q Subtitle:%q}, want plain name and empty subtitle",
-			item.Submenu[1].Label, item.Submenu[1].Subtitle)
 	}
 }

@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/egoist/mygo"
-
 	"github.com/rayz2099/kite/internal/logging"
 	"github.com/rayz2099/kite/internal/profile"
 )
@@ -31,65 +29,30 @@ type DesktopRuntime interface {
 	Quit()
 }
 
-type mygoDesktopRuntime struct{}
+// noopDesktopRuntime 为无头 CLI 或未注入桌面实现时提供的纯 Go 宿主实现，彻底隔离 GUI 框架依赖。
+type noopDesktopRuntime struct{}
 
-var _ DesktopRuntime = mygoDesktopRuntime{}
+var _ DesktopRuntime = noopDesktopRuntime{}
 
-func (mygoDesktopRuntime) OpenAtLogin() bool {
-	return mygo.App.OpenAtLogin()
+func (noopDesktopRuntime) OpenAtLogin() bool {
+	return false
 }
 
-func (mygoDesktopRuntime) SetOpenAtLogin(open bool) error {
-	return mygo.App.SetOpenAtLogin(open)
+func (noopDesktopRuntime) SetOpenAtLogin(_ bool) error {
+	return ErrUnsupportedOS
 }
 
-func (mygoDesktopRuntime) SetThemeSource(theme string) {
-	mygo.Theme.SetSource(ToThemeSource(theme))
-}
+func (noopDesktopRuntime) SetThemeSource(_ string) {}
 
-func (mygoDesktopRuntime) OpenDir(ctx context.Context, dir string) error {
+func (noopDesktopRuntime) OpenDir(ctx context.Context, dir string) error {
 	return logging.OpenDir(ctx, dir)
 }
 
-func (mygoDesktopRuntime) PickSubscriptionFile(ctx context.Context) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", fmt.Errorf("pick subscription file: %w", err)
-	}
-	opts := mygo.OpenDialogOptions{
-		Parent: mygo.FocusedWindow(),
-		Title:  "Select Subscription File",
-		Filters: []mygo.FileFilter{
-			{
-				Name:       "Subscription Files",
-				Extensions: []string{"json", "yaml", "yml", "txt", "conf"},
-			},
-		},
-	}
-	paths, err := mygo.Dialog.Open(opts)
-	if err != nil {
-		return "", fmt.Errorf("open subscription file dialog: %w", err)
-	}
-	if len(paths) == 0 {
-		return "", nil
-	}
-	return paths[0], nil
+func (noopDesktopRuntime) PickSubscriptionFile(_ context.Context) (string, error) {
+	return "", ErrUnsupportedOS
 }
 
-func (mygoDesktopRuntime) Quit() {
-	mygo.App.Quit()
-}
-
-// ToThemeSource 将持久化主题字符串映射为 mygo 原生主题枚举。
-func ToThemeSource(theme string) mygo.ThemeSource {
-	switch strings.ToLower(strings.TrimSpace(theme)) {
-	case "light":
-		return mygo.ThemeLight
-	case "dark":
-		return mygo.ThemeDark
-	default:
-		return mygo.ThemeSystem
-	}
-}
+func (noopDesktopRuntime) Quit() {}
 
 // GetSettings 读取客户端全部持久化设置、系统登录项状态与日志路径信息。
 func (s *KiteService) GetSettings(_ context.Context) (Settings, error) {

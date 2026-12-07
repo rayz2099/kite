@@ -142,6 +142,10 @@ jobs:
 
           cp "build/kite-helper${EXT}" "resources/${GOOS}-${GOARCH}/kite-helper${EXT}"
 
+          if [[ "${GOOS}" == "windows" ]]; then
+            go build -trimpath -ldflags="-s -w" -o "resources/${GOOS}-${GOARCH}/kite-cli.exe" ./cmd/kite-cli
+          fi
+
       - name: Sync mygo.json version with release version
         shell: bash
         env:

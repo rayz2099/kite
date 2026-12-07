@@ -1,4 +1,4 @@
-package app
+package desktop
 
 import (
 	"cmp"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"github.com/rayz2099/kite/internal/app"
 	"github.com/rayz2099/kite/resources"
 )
 
@@ -19,6 +20,10 @@ const (
 	trayActionTimeout = 10 * time.Second
 	traySpeedInterval = time.Second
 	traySpeedTimeout  = 2 * time.Second
+
+	modeRule   = "rule"
+	modeGlobal = "global"
+	modeDirect = "direct"
 )
 
 // trayTarget 抽象原生系统托盘句柄，便于在不启动 GUI 事件循环的单元测试中验证标题、悬浮提示与菜单刷新。
@@ -34,7 +39,7 @@ var _ trayTarget = (*mygo.Tray)(nil)
 // TrayController 托管系统托盘 / macOS 菜单栏的原生交互与菜单状态刷新。
 type TrayController struct {
 	tray       trayTarget
-	svc        *KiteService
+	svc        *app.KiteService
 	logger     *slog.Logger
 	showWindow func()
 	quitUI     func()
@@ -50,13 +55,13 @@ type TrayController struct {
 // NewTrayController 创建系统托盘并绑定核心服务回调，供用户在不打开主窗口时快速切换代理状态。
 func NewTrayController(
 	parentCtx context.Context,
-	svc *KiteService,
+	svc *app.KiteService,
 	logger *slog.Logger,
 	showWindow func(),
 	quitUI func(),
 ) (*TrayController, error) {
 	if svc == nil {
-		return nil, ErrInvalidConfig
+		return nil, app.ErrInvalidConfig
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -204,7 +209,7 @@ func (t *TrayController) Close() {
 	}
 }
 
-func (t *TrayController) buildMenu(state AppState) (*mygo.Menu, *mygo.MenuItem, string) {
+func (t *TrayController) buildMenu(state app.AppState) (*mygo.Menu, *mygo.MenuItem, string) {
 	items := make([]*mygo.MenuItem, 0, 12+len(state.Groups))
 
 	statusLabel := formatStatusHeader(state.Core)
@@ -315,7 +320,7 @@ func (t *TrayController) buildModeItems(currentMode string) []*mygo.MenuItem {
 	return items
 }
 
-func (t *TrayController) buildPolicyGroupItem(grp PolicyGroup) *mygo.MenuItem {
+func (t *TrayController) buildPolicyGroupItem(grp app.PolicyGroup) *mygo.MenuItem {
 	subItems := make([]*mygo.MenuItem, 0, len(grp.All))
 	isSelector := strings.EqualFold(grp.Type, "selector")
 
@@ -418,7 +423,7 @@ func formatStatusWithSpeed(baseStatus, speed string) string {
 	return fmt.Sprintf("%s · %s", baseStatus, speed)
 }
 
-func formatTrayTitle(core CoreStatus) string {
+func formatTrayTitle(core app.CoreStatus) string {
 	if !core.Running {
 		return "Kite"
 	}
@@ -428,7 +433,7 @@ func formatTrayTitle(core CoreStatus) string {
 	return "Kite · ON"
 }
 
-func formatStatusHeader(core CoreStatus) string {
+func formatStatusHeader(core app.CoreStatus) string {
 	if !core.HelperRunning {
 		return "Status: Helper Offline"
 	}

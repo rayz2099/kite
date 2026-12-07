@@ -40,7 +40,41 @@
   基于 `sing-box` `TrafficManager` 实时采集上下行速率、直连/代理分布及 `Client / Domain / Policy` 流量统计；内置可检索的实时连接检查器（活跃连接 + 近 5 分钟历史连接），支持一键创建直连/代理/拒绝规则，并提供实时域名/IP 路由与 DNS 命中测试。
 
 - **跨平台原生安装包、SHA-256 自动更新与诊断**
-  提供 macOS（`.dmg`）、Windows（NSIS `-setup.exe`）与 Linux（`.deb`）原生安装包，内置基于 GitHub Releases Atom Feed 的定时/手动应用内自动更新（SHA-256 校验）与结构化文件日志诊断。
+  提供 macOS（`.dmg`）、Windows（NSIS `-setup.exe`）与 Linux（`.deb` / `.rpm`）原生安装包，内置基于 GitHub Releases Atom Feed 的定时/手动应用内自动更新（SHA-256 校验）与结构化文件日志诊断。
+
+---
+
+## 命令行控制（CLI）
+
+Kite 支持通过无头 CLI 控制全部 GUI 功能，无需桌面窗口在线；当桌面端在运行时，CLI 变更会自动通知托盘与前端即时刷新：
+
+- **Linux**：直接使用 `/usr/bin/kite`（在 SSH 下支持 `sudo kite helper install` 无头提权）。
+- **macOS**：执行一次 `/Applications/Kite.app/Contents/MacOS/Kite cli-install` 即可软链到 `/usr/local/bin/kite`。
+- **Windows**：安装包内附带控制台入口 `kite-cli.exe`（位于安装目录并可加入 `PATH`）。
+
+```bash
+# 运行状态、核心启停与分流模式
+kite status
+kite start | stop | restart
+kite mode [rule|global|direct]
+kite tun [on|off]
+kite sysproxy [on|off]
+
+# 订阅、策略组、规则、DNS 与规则集管理
+kite sub list
+kite sub add --name my-sub --url https://example.com/sub.json
+kite sub refresh <id> && kite sub apply <id>
+kite policy list | select <group> <outbound> | test <group>
+kite rule list | test example.com --port 443
+kite dns get | set --strategy prefer_ipv4
+kite ruleset list | sync
+
+# 结构化 JSON 输出、日志查看、应用更新与 Shell 自动补全
+kite status -o json
+kite logs --source helper --limit 100
+kite update check | install
+kite completion fish | source   # 同样支持 zsh 与 bash
+```
 
 ---
 
@@ -128,10 +162,13 @@ just build
 ```text
 .
 ├── cmd/
-│   ├── kite/              # 桌面 GUI 与系统托盘入口
+│   ├── kite/              # 桌面 GUI、系统托盘与无头 CLI 入口
+│   ├── kite-cli/          # 纯 Go 控制台 CLI 入口（Windows / 无头环境）
 │   └── kite-helper/       # 内嵌 sing-box 的特权 Helper 守护进程
 ├── internal/
-│   ├── app/               # 应用服务层与 mygo 绑定
+│   ├── app/               # 纯 Go 应用服务层
+│   ├── cli/               # Cobra CLI 命令树、格式化输出与单测
+│   ├── desktop/           # mygo 系统托盘与原生桌面适配
 │   ├── core/              # 内嵌 sing-box 生命周期与动态网卡路由
 │   ├── helper/            # Helper 安装、管理与 IPC 服务端
 │   ├── ipc/               # 本地 IPC 协议与传输层

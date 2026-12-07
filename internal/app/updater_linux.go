@@ -41,19 +41,20 @@ fi
 nohup "$BIN" >/dev/null 2>&1 </dev/null &
 `
 
-// applyDownloadedUpdate 在 Linux 上通过桌面 Polkit 同步提权安装新版本安装包，
-// 确认安装成功后再启动脱离会话的重启脚本等待旧进程退出并拉起新版本 Kite。
+// applyDownloadedUpdate 在 Linux 上安装新版本安装包：
+// 已是 root 时直接运行包管理器，否则通过桌面 Polkit 同步提权安装；
+// 仅在存在桌面图形会话时才启动脱离会话的重启脚本拉起新版 GUI，无头 SSH 场景不强行拉窗。
 func applyDownloadedUpdate(ctx context.Context, installerPath, execPath string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	args, err := linuxInstallerArgs(installerPath)
+	bin, args, err := linuxInstallerCommand(installerPath, os.Geteuid())
 	if err != nil {
 		return err
 	}
 
-	cmd := exec.CommandContext(ctx, "pkexec", args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -63,12 +64,18 @@ func applyDownloadedUpdate(ctx context.Context, installerPath, execPath string) 
 		return fmt.Errorf("linux installer failed: %w", err)
 	}
 
+	workDir := filepath.Dir(installerPath)
+	if !hasLinuxDisplaySession() {
+		// 无头 SSH 更新后无需拉起图形窗口，直接清理下载目录即可。
+		_ = os.RemoveAll(workDir)
+		return nil
+	}
+
 	relaunchBin := resolveLinuxRelaunchBinary(execPath)
 	if relaunchBin == "" {
 		return fmt.Errorf("resolve linux relaunch binary: empty path")
 	}
 
-	workDir := filepath.Dir(installerPath)
 	pidStr := strconv.Itoa(os.Getpid())
 	relaunchCmd := exec.Command("/bin/sh", "-c", linuxRelaunchScript, "kite-updater", pidStr, relaunchBin, workDir)
 	relaunchCmd.Dir = "/"
@@ -79,18 +86,33 @@ func applyDownloadedUpdate(ctx context.Context, installerPath, execPath string) 
 	return nil
 }
 
-// linuxInstallerArgs 根据安装包后缀构造 pkexec 下游安装命令参数。
-// 禁用 pkexec 内置文本回退代理，强制走桌面会话的图形 Polkit Agent，避免 GUI 进程缺少 /dev/tty 报错退出。
-func linuxInstallerArgs(installerPath string) ([]string, error) {
+// linuxInstallerCommand 根据安装器后缀和当前有效 UID 构造执行命令；euid==0 时直跑包管理器以兼容 sudo 无头场景。
+func linuxInstallerCommand(installerPath string, euid int) (string, []string, error) {
 	lower := strings.ToLower(strings.TrimSpace(installerPath))
+	var pkgCmd []string
 	switch {
 	case strings.HasSuffix(lower, ".rpm"):
-		return []string{"--disable-internal-agent", "rpm", "-Uvh", "--replacepkgs", installerPath}, nil
+		pkgCmd = []string{"rpm", "-Uvh", "--replacepkgs", installerPath}
 	case strings.HasSuffix(lower, ".deb"):
-		return []string{"--disable-internal-agent", "dpkg", "-i", installerPath}, nil
+		pkgCmd = []string{"dpkg", "-i", installerPath}
 	default:
-		return nil, fmt.Errorf("unsupported linux installer %q: %w", installerPath, ErrUnsupportedOS)
+		return "", nil, fmt.Errorf("unsupported linux installer %q: %w", installerPath, ErrUnsupportedOS)
 	}
+	if euid == 0 {
+		return pkgCmd[0], pkgCmd[1:], nil
+	}
+	// 非 root 场景禁用 pkexec 内置文本代理，强制走桌面 Polkit 弹窗，避免 GUI 无 /dev/tty 失败。
+	return "pkexec", append([]string{"--disable-internal-agent"}, pkgCmd...), nil
+}
+
+// linuxInstallerArgs 保留给既有单测使用，返回经 pkexec 提权时的参数列表。
+func linuxInstallerArgs(installerPath string) ([]string, error) {
+	_, args, err := linuxInstallerCommand(installerPath, 1000)
+	return args, err
+}
+
+func hasLinuxDisplaySession() bool {
+	return strings.TrimSpace(os.Getenv("DISPLAY")) != "" || strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY")) != ""
 }
 
 // resolveLinuxRelaunchBinary 优先使用标准系统安装入口 /usr/bin/kite，避免包升级替换路径后重启旧位置失效。
