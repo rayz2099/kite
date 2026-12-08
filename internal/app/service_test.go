@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rayz2099/kite/internal/ipc"
+	"github.com/rayz2099/kite/internal/mitm"
 	"github.com/rayz2099/kite/internal/profile"
 	"github.com/rayz2099/kite/internal/subscription"
 )
@@ -73,6 +75,11 @@ type fakeHelperHandler struct {
 	activity      ipc.ActivityResponse
 	routeMatch    ipc.RouteMatchResponse
 	routeMatchErr error
+	mitmEnabled   bool
+	mitmPaused    bool
+	mitmScopes    []mitm.Scope
+	mitmEntries   []mitm.Entry
+	mitmToggleErr error
 }
 
 func newFakeHelperHandler() *fakeHelperHandler {
@@ -254,6 +261,110 @@ func (f *fakeHelperHandler) MatchRoute(_ context.Context, req ipc.RouteMatchRequ
 		resp.Network = req.Network
 	}
 	return resp, nil
+}
+
+func (f *fakeHelperHandler) MITMStatus(_ context.Context) (ipc.MITMStatusResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return ipc.MITMStatusResponse{
+		Enabled:      f.mitmEnabled,
+		Paused:       f.mitmPaused,
+		Scopes:       append([]mitm.Scope(nil), f.mitmScopes...),
+		CaptureCount: len(f.mitmEntries),
+	}, nil
+}
+
+func (f *fakeHelperHandler) SetMITMEnabled(_ context.Context, req ipc.MITMToggleRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mitmToggleErr != nil {
+		return f.mitmToggleErr
+	}
+	f.mitmEnabled = req.Enabled
+	return nil
+}
+
+func (f *fakeHelperHandler) SetMITMPaused(_ context.Context, req ipc.MITMToggleRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mitmPaused = req.Enabled
+	return nil
+}
+
+func (f *fakeHelperHandler) AddMITMScope(_ context.Context, scope mitm.Scope) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.mitmScopes {
+		if s.ID == scope.ID {
+			return fmt.Errorf("%w: duplicate scope %s", ipc.ErrConflict, scope.ID)
+		}
+	}
+	f.mitmScopes = append(f.mitmScopes, scope)
+	return nil
+}
+
+func (f *fakeHelperHandler) RemoveMITMScope(_ context.Context, req ipc.MITMRemoveScopeRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, s := range f.mitmScopes {
+		if s.ID == req.ID {
+			f.mitmScopes = append(f.mitmScopes[:i], f.mitmScopes[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: scope %s", ipc.ErrNotFound, req.ID)
+}
+
+func (f *fakeHelperHandler) MITMCaptures(_ context.Context, _ mitm.CaptureFilter) (mitm.CaptureListResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	items := make([]mitm.EntrySummary, 0, len(f.mitmEntries))
+	for _, e := range f.mitmEntries {
+		items = append(items, mitm.EntrySummary{
+			ID:               e.ID,
+			Complete:         e.Complete,
+			Timestamp:        e.Timestamp,
+			DurationMs:       e.DurationMs,
+			Scheme:           e.Scheme,
+			Host:             e.Host,
+			Method:           e.Method,
+			Path:             e.Path,
+			Status:           e.Status,
+			ClientIP:         e.ClientIP,
+			ProcessName:      e.ProcessName,
+			RequestBodySize:  e.RequestBodySize,
+			ResponseBodySize: e.ResponseBodySize,
+		})
+	}
+	return mitm.CaptureListResult{
+		Total:  len(items),
+		Paused: f.mitmPaused,
+		Items:  items,
+	}, nil
+}
+
+func (f *fakeHelperHandler) ClearMITMCaptures(_ context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mitmEntries = nil
+	return nil
+}
+
+func (f *fakeHelperHandler) MITMCaptureDetail(_ context.Context, req ipc.MITMCaptureDetailRequest) (mitm.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, e := range f.mitmEntries {
+		if e.ID == req.ID {
+			return e, nil
+		}
+	}
+	return mitm.Entry{}, fmt.Errorf("%w: capture %s", ipc.ErrNotFound, req.ID)
+}
+
+func (f *fakeHelperHandler) MITMExportEntries(_ context.Context, _ mitm.CaptureFilter) ([]mitm.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]mitm.Entry(nil), f.mitmEntries...), nil
 }
 
 func configHasTUN(raw []byte) bool {

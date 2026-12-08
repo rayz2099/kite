@@ -12,9 +12,10 @@ import (
 	"github.com/rayz2099/kite/internal/helper"
 	"github.com/rayz2099/kite/internal/ipc"
 	"github.com/rayz2099/kite/internal/logging"
+	"github.com/rayz2099/kite/internal/mitm"
 )
 
-var defaultHelperVersion = "0.0.8"
+var defaultHelperVersion = "0.0.9-alpha.1"
 
 // coreAdapter 将 core.Manager 适配为 helper.CoreController，使 helper 与 sing-box 构建标签完全隔离。
 type coreAdapter struct {
@@ -153,6 +154,54 @@ func (a *coreAdapter) MatchRoute(
 	}, nil
 }
 
+func (a *coreAdapter) MITMStatus(_ context.Context) (ipc.MITMStatusResponse, error) {
+	enabled, paused, scopes, captureCount := a.mgr.MITMStatus()
+	return ipc.MITMStatusResponse{
+		Enabled:      enabled,
+		Paused:       paused,
+		Scopes:       scopes,
+		CaptureCount: captureCount,
+	}, nil
+}
+
+func (a *coreAdapter) SetMITMEnabled(_ context.Context, enabled bool) error {
+	return mapCoreError(a.mgr.SetMITMEnabled(enabled))
+}
+
+func (a *coreAdapter) SetMITMPaused(_ context.Context, paused bool) error {
+	a.mgr.SetMITMPaused(paused)
+	return nil
+}
+
+func (a *coreAdapter) AddMITMScope(_ context.Context, scope mitm.Scope) error {
+	return mapCoreError(a.mgr.AddMITMScope(scope))
+}
+
+func (a *coreAdapter) RemoveMITMScope(_ context.Context, id string) error {
+	return mapCoreError(a.mgr.RemoveMITMScope(id))
+}
+
+func (a *coreAdapter) MITMCaptures(_ context.Context, filter mitm.CaptureFilter) (mitm.CaptureListResult, error) {
+	return a.mgr.MITMCaptures(filter), nil
+}
+
+func (a *coreAdapter) ClearMITMCaptures(_ context.Context) error {
+	a.mgr.ClearMITMCaptures()
+	return nil
+}
+
+func (a *coreAdapter) MITMCaptureDetail(_ context.Context, id string) (mitm.Entry, error) {
+	entry, err := a.mgr.MITMCaptureDetail(id)
+	if err != nil {
+		return mitm.Entry{}, mapCoreError(err)
+	}
+	return entry, nil
+}
+
+func (a *coreAdapter) MITMExportEntries(_ context.Context, filter mitm.CaptureFilter) ([]mitm.Entry, error) {
+	return a.mgr.MITMExportEntries(filter), nil
+}
+
 func mapCoreConnections(in []core.ConnectionSummary) []ipc.ConnectionSummary {
 	out := make([]ipc.ConnectionSummary, 0, len(in))
 	for _, c := range in {
@@ -193,13 +242,19 @@ func mapCoreError(err error) error {
 	switch {
 	case errors.Is(err, core.ErrNotRunning):
 		return fmt.Errorf("%w: %w", ipc.ErrNotRunning, err)
-	case errors.Is(err, core.ErrAlreadyRunning):
+	case errors.Is(err, core.ErrAlreadyRunning),
+		errors.Is(err, core.ErrMITMUnavailable),
+		errors.Is(err, mitm.ErrScopeExists):
 		return fmt.Errorf("%w: %w", ipc.ErrConflict, err)
+	case errors.Is(err, mitm.ErrCaptureNotFound),
+		errors.Is(err, mitm.ErrScopeNotFound):
+		return fmt.Errorf("%w: %w", ipc.ErrNotFound, err)
 	case errors.Is(err, core.ErrInvalidMode),
 		errors.Is(err, core.ErrInvalidTarget),
 		errors.Is(err, core.ErrGroupNotFound),
 		errors.Is(err, core.ErrOutboundNotFound),
-		errors.Is(err, core.ErrNotSelectable):
+		errors.Is(err, core.ErrNotSelectable),
+		errors.Is(err, mitm.ErrInvalidConfig):
 		return fmt.Errorf("%w: %w", ipc.ErrInvalidRequest, err)
 	default:
 		return err

@@ -33,6 +33,30 @@ export interface AppState {
   latestUpdate?: UpdateInfo;
 }
 
+/** CaptureFilter 定义按左侧三栏树（进程 / 移动设备 IP / 域名）与关键词组合筛选条件。 */
+export interface CaptureFilter {
+  process?: string;
+  clientIp?: string;
+  domain?: string;
+  search?: string;
+  limit?: number;
+}
+
+/** CaptureGroups 按 Proxyman 风格汇总当前缓冲内的本机进程、移动设备 IP 与域名分组计数。 */
+export interface CaptureGroups {
+  processes: GroupCount[];
+  devices: GroupCount[];
+  domains: GroupCount[];
+}
+
+/** CaptureListResult 返回筛选后的抓包列表与全量树状分组统计。 */
+export interface CaptureListResult {
+  total: number;
+  paused: boolean;
+  groups: CaptureGroups;
+  items: EntrySummary[];
+}
+
 /** Config 描述规则集管理器的持久化配置，保存在 <DataDir>/rulesets.json。 */
 export interface Config {
   autoSync: boolean;
@@ -97,6 +121,66 @@ export interface DnsConfig {
   hosts: HostEntry[];
 }
 
+/** Entry 描述一条完整的明文 HTTP(S) 抓包会话记录（内存态，不写盘）。 */
+export interface Entry {
+  id: string;
+  sessionId: string;
+  requestId?: string;
+  complete: boolean;
+  timestamp: number;
+  durationMs: number;
+  scheme: string;
+  host: string;
+  method: string;
+  path: string;
+  status: number;
+  alpn?: string;
+  clientIp?: string;
+  processName?: string;
+  processId?: number;
+  requestHeaders?: Record<string, string[]>;
+  responseHeaders?: Record<string, string[]>;
+  requestBody?: string;
+  responseBody?: string;
+  requestBodySize: number;
+  responseBodySize: number;
+  requestBodyTruncated?: boolean;
+  responseBodyTruncated?: boolean;
+  decodedRequestBody?: string;
+  decodedResponseBody?: string;
+  requestBinary?: boolean;
+  responseBinary?: boolean;
+  contentType?: string;
+  warning?: string;
+}
+
+/** EntrySummary 为列表视图提供的轻量摘要（不携带大体积请求/响应 Body）。 */
+export interface EntrySummary {
+  id: string;
+  complete: boolean;
+  timestamp: number;
+  durationMs: number;
+  scheme: string;
+  host: string;
+  method: string;
+  path: string;
+  status: number;
+  alpn?: string;
+  clientIp?: string;
+  processName?: string;
+  processId?: number;
+  requestBodySize: number;
+  responseBodySize: number;
+  contentType?: string;
+  warning?: string;
+}
+
+/** GroupCount 表示左侧树状分组中的单个节点计数。 */
+export interface GroupCount {
+  name: string;
+  count: number;
+}
+
 /** HostEntry 描述单条用户自定义的静态域名到 IP 映射。 */
 export interface HostEntry {
   domain: string;
@@ -117,6 +201,31 @@ export interface ItemStatus {
   updatedAt: string;
   url: string;
   sourceKind: string;
+}
+
+/** MITMStatus 聚合本地持久化抓包配置、Root CA 信任状态、运行中 Core 引擎状态与移动端引导服务信息。 */
+export interface MITMStatus {
+  enabled: boolean;
+  paused: boolean;
+  coreRunning: boolean;
+  caCertPath: string;
+  caFingerprint: string;
+  caTrusted: boolean;
+  scopes: Scope[];
+  captureCount: number;
+  onboarding: OnboardingInfo;
+}
+
+/** OnboardingInfo 描述局域网移动设备 CA 下载与 HTTP 代理接入指引。 */
+export interface OnboardingInfo {
+  running: boolean;
+  url: string;
+  certUrl: string;
+  mobileConfigUrl: string;
+  proxyHost: string;
+  proxyPort: number;
+  lanIps: string[];
+  fingerprint: string;
 }
 
 /** PolicyGroup 描述单个策略组的选路状态与节点延迟，与前端 PolicyGroup 契约对齐。 */
@@ -169,6 +278,16 @@ export interface RuleSetState {
 export interface RuleSetSyncSummary {
   result: SyncResult;
   state: RuleSetState;
+}
+
+/** Scope 定义单条 HTTPS/HTTP 解密白名单规则（域名、进程名、PID、客户端 IP 多维度任意组合）。 */
+export interface Scope {
+  id: string;
+  domain?: string[];
+  domain_suffix?: string[];
+  process_name?: string[];
+  process_id?: number[];
+  client_ip?: string[];
 }
 
 /** Settings 描述客户端持久化偏好、开机自启与日志路径信息，供设置页展示与编辑。 */
@@ -281,6 +400,10 @@ export const KiteService = {
   addCustomRuleSet(cs: CustomRuleSet): Promise<RuleSetState> {
     return call("KiteService.AddCustomRuleSet", cs);
   },
+  /** AddMITMScope 校验并持久化一条抓包范围；Core 运行中时同步热加载到内存引擎。 */
+  addMITMScope(scope: Scope): Promise<MITMStatus> {
+    return call("KiteService.AddMITMScope", scope);
+  },
   /** AddSubscription 新增远程 HTTP(S) 或本地文件订阅源，立即读取转换并写入 Draft，全程不中断运行中的 Core。 */
   addSubscription(name: string, rawSource: string, format: string, useProxy: boolean, excludePattern: string): Promise<SubscriptionItem> {
     return call("KiteService.AddSubscription", name, rawSource, format, useProxy, excludePattern);
@@ -293,6 +416,14 @@ export const KiteService = {
   checkUpdate(useProxy: boolean): Promise<UpdateInfo> {
     return call("KiteService.CheckUpdate", useProxy);
   },
+  /** ClearMITMCaptures 清空运行中 Core 的内存抓包缓冲区。 */
+  clearMITMCaptures(): Promise<void> {
+    return call("KiteService.ClearMITMCaptures");
+  },
+  /** Close 释放应用服务持有的局域网临时端口等资源（如移动端 CA 引导 HTTP 服务）。 */
+  close(): Promise<void> {
+    return call("KiteService.Close");
+  },
   /** DeleteCustomRuleSet 删除指定 Tag 的自定义规则集及其本地缓存，并在需要时热重载运行中的 Core。 */
   deleteCustomRuleSet(tag: string): Promise<RuleSetState> {
     return call("KiteService.DeleteCustomRuleSet", tag);
@@ -301,9 +432,29 @@ export const KiteService = {
   deleteSubscription(id: string): Promise<void> {
     return call("KiteService.DeleteSubscription", id);
   },
+  /** ExportMITMCACertPEM 返回 Root CA 的 PEM 编码证书文本，供手动分发或备份使用。 */
+  exportMITMCACertPEM(): Promise<string> {
+    return call("KiteService.ExportMITMCACertPEM");
+  },
+  /** ExportMITMCURL 将指定 ID 的抓包记录格式化为可直接执行的单行 curl 命令。 */
+  exportMITMCURL(id: string): Promise<string> {
+    return call("KiteService.ExportMITMCURL", id);
+  },
+  /** ExportMITMHAR 按筛选条件将内存抓包导出为标准 HAR 1.2 JSON 文本。 */
+  exportMITMHAR(filter: CaptureFilter): Promise<string> {
+    return call("KiteService.ExportMITMHAR", filter);
+  },
   /** GetDNSConfig 读取已持久化的 Kite 分流 DNS 配置，首次启动时返回默认 DoH 上游配置。 */
   getDNSConfig(): Promise<DnsConfig> {
     return call("KiteService.GetDNSConfig");
+  },
+  /** GetMITMCaptureDetail 按条目 ID 读取含解压后明文 Request/Response 的完整抓包记录。 */
+  getMITMCaptureDetail(id: string): Promise<Entry> {
+    return call("KiteService.GetMITMCaptureDetail", id);
+  },
+  /** GetMITMStatus 返回当前 MITM 解密开关、抓包范围、Root CA 信任状态与内存抓包数量。 */
+  getMITMStatus(): Promise<MITMStatus> {
+    return call("KiteService.GetMITMStatus");
   },
   /** GetRuleConfig 读取已持久化的 Kite 分流规则配置，首次启动时返回默认预设。 */
   getRuleConfig(): Promise<RuleConfig> {
@@ -325,9 +476,17 @@ export const KiteService = {
   installHelper(): Promise<void> {
     return call("KiteService.InstallHelper");
   },
+  /** InstallMITMCA 确保 Root CA 存在并将其安装至当前操作系统的用户/系统受信任根证书库。 */
+  installMITMCA(): Promise<MITMStatus> {
+    return call("KiteService.InstallMITMCA");
+  },
   /** InstallUpdate 下载当前平台对应的最新安装包并执行强制 SHA-256 校验，通过后拉起平台安装器并触发应用退出重启。 */
   installUpdate(useProxy: boolean): Promise<void> {
     return call("KiteService.InstallUpdate", useProxy);
+  },
+  /** ListMITMCaptures 查询运行中 Core 内存抓包摘要与三栏树统计（进程 / 设备 IP / 域名）。 */
+  listMITMCaptures(filter: CaptureFilter): Promise<CaptureListResult> {
+    return call("KiteService.ListMITMCaptures", filter);
   },
   /** ListSubscriptions 列出全部订阅源及其 Draft/Applied 状态。 */
   listSubscriptions(): Promise<SubscriptionItem[]> {
@@ -336,6 +495,10 @@ export const KiteService = {
   /** MatchRoute 对运行中的 Core 发起实时路由匹配与 DNS 解析诊断，供前端诊断面板展示命中规则与策略链。 */
   matchRoute(target: string, port: number, network: string): Promise<RouteMatchResult> {
     return call("KiteService.MatchRoute", target, port, network);
+  },
+  /** NotifyExternalChange 通知外部观察者（如桌面托盘与前端订阅状态刷新）应用状态已由外部进程更新。 */
+  notifyExternalChange(): Promise<void> {
+    return call("KiteService.NotifyExternalChange");
   },
   /** OpenLogDir 使用系统文件管理器打开 GUI 日志目录。 */
   openLogDir(): Promise<void> {
@@ -361,6 +524,10 @@ export const KiteService = {
   refreshSubscription(id: string, useProxy: boolean): Promise<SubscriptionItem> {
     return call("KiteService.RefreshSubscription", id, useProxy);
   },
+  /** RemoveMITMScope 移除指定 ID 的抓包范围；Core 运行中时同步热卸载。 */
+  removeMITMScope(id: string): Promise<MITMStatus> {
+    return call("KiteService.RemoveMITMScope", id);
+  },
   /** ResetDNSConfig 将 Kite 分流 DNS 配置恢复为内置默认值，并在需要时热重载运行中的 Core。 */
   resetDNSConfig(): Promise<DnsConfig> {
     return call("KiteService.ResetDNSConfig");
@@ -372,6 +539,14 @@ export const KiteService = {
   /** SelectOutbound 将指定 Policy Group 切换至目标 Outbound，并刷新托盘选中态。 */
   selectOutbound(group: string, outbound: string): Promise<void> {
     return call("KiteService.SelectOutbound", group, outbound);
+  },
+  /** SetMITMEnabled 持久化 HTTPS/HTTP 解密总开关；Core 运行中时优先热更新，否则等待下次启动生效。 */
+  setMITMEnabled(enabled: boolean): Promise<MITMStatus> {
+    return call("KiteService.SetMITMEnabled", enabled);
+  },
+  /** SetMITMPaused 暂停或恢复向内存抓包缓冲区追加新事件。 */
+  setMITMPaused(paused: boolean): Promise<MITMStatus> {
+    return call("KiteService.SetMITMPaused", paused);
   },
   /** SetMode 校验并持久化全局 Outbound Mode，若 Core 正在运行则同步下发至 Helper。 */
   setMode(mode: string): Promise<CoreStatus> {
@@ -397,6 +572,10 @@ export const KiteService = {
   startCore(): Promise<CoreStatus> {
     return call("KiteService.StartCore");
   },
+  /** StartMITMOnboarding 启动局域网证书引导 HTTP 服务并返回二维码接入 URL 与代理端口提示。 */
+  startMITMOnboarding(): Promise<OnboardingInfo> {
+    return call("KiteService.StartMITMOnboarding");
+  },
   /** StartRuleSetScheduler 启动规则集后台自动同步调度器，并在 ctx 取消时等待其干净退出。 */
   startRuleSetScheduler(): Promise<void> {
     return call("KiteService.StartRuleSetScheduler");
@@ -408,6 +587,10 @@ export const KiteService = {
   /** StopCore 请求特权 Helper 停止运行中的 Core。 */
   stopCore(): Promise<CoreStatus> {
     return call("KiteService.StopCore");
+  },
+  /** StopMITMOnboarding 关闭局域网移动端证书分发 HTTP 服务，释放临时端口。 */
+  stopMITMOnboarding(): Promise<void> {
+    return call("KiteService.StopMITMOnboarding");
   },
   /** SyncRuleSets 立即同步所有内置与已启用的远程自定义规则集；仅当配置开启代理且 Core 运行中时经由本地代理拉取，否则直连。 */
   syncRuleSets(): Promise<RuleSetSyncSummary> {

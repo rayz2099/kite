@@ -8,6 +8,7 @@ import {
   Loader2,
   RefreshCw,
   Rss,
+  ScanSearch,
   SlidersHorizontal,
 } from "lucide-react";
 import type { CoreStatus } from "../api/kite";
@@ -16,6 +17,7 @@ import { KiteLogo } from "./KiteLogo";
 
 export type NavTab =
   | "activity"
+  | "capture"
   | "overview"
   | "policies"
   | "rules"
@@ -119,6 +121,11 @@ export function AppShell({
               id: "activity",
               labelKey: "nav.activity",
               icon: Activity,
+            })}
+            {renderNavButton({
+              id: "capture",
+              labelKey: "nav.capture",
+              icon: ScanSearch,
             })}
             {renderNavButton({
               id: "overview",

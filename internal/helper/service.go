@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rayz2099/kite/internal/ipc"
+	"github.com/rayz2099/kite/internal/mitm"
 )
 
 const coreStopTimeout = 5 * time.Second
@@ -35,6 +36,15 @@ type CoreController interface {
 	URLTest(ctx context.Context, group string, outbound string, testURL string) (map[string]uint16, error)
 	Activity(ctx context.Context) (ipc.ActivityResponse, error)
 	MatchRoute(ctx context.Context, target string, port uint16, network string) (ipc.RouteMatchResponse, error)
+	MITMStatus(ctx context.Context) (ipc.MITMStatusResponse, error)
+	SetMITMEnabled(ctx context.Context, enabled bool) error
+	SetMITMPaused(ctx context.Context, paused bool) error
+	AddMITMScope(ctx context.Context, scope mitm.Scope) error
+	RemoveMITMScope(ctx context.Context, id string) error
+	MITMCaptures(ctx context.Context, filter mitm.CaptureFilter) (mitm.CaptureListResult, error)
+	ClearMITMCaptures(ctx context.Context) error
+	MITMCaptureDetail(ctx context.Context, id string) (mitm.Entry, error)
+	MITMExportEntries(ctx context.Context, filter mitm.CaptureFilter) ([]mitm.Entry, error)
 }
 
 // Config 定义 Helper 守护进程的监听端点与版本标识。
@@ -187,6 +197,91 @@ func (s *Service) MatchRoute(ctx context.Context, req ipc.RouteMatchRequest) (ip
 		return ipc.RouteMatchResponse{}, fmt.Errorf("match route: %w", err)
 	}
 	return resp, nil
+}
+
+// MITMStatus 返回 MITM 解密开关、抓包暂停态、生效范围与缓冲条数。
+func (s *Service) MITMStatus(ctx context.Context) (ipc.MITMStatusResponse, error) {
+	resp, err := s.ctrl.MITMStatus(ctx)
+	if err != nil {
+		return ipc.MITMStatusResponse{}, fmt.Errorf("mitm status: %w", err)
+	}
+	return resp, nil
+}
+
+// SetMITMEnabled 实时切换运行中 Core 的 HTTPS 解密开关。
+func (s *Service) SetMITMEnabled(ctx context.Context, req ipc.MITMToggleRequest) error {
+	if err := s.ctrl.SetMITMEnabled(ctx, req.Enabled); err != nil {
+		return fmt.Errorf("set mitm enabled: %w", err)
+	}
+	return nil
+}
+
+// SetMITMPaused 暂停或恢复向内存缓冲区追加新抓包条目。
+func (s *Service) SetMITMPaused(ctx context.Context, req ipc.MITMToggleRequest) error {
+	if err := s.ctrl.SetMITMPaused(ctx, req.Enabled); err != nil {
+		return fmt.Errorf("set mitm paused: %w", err)
+	}
+	return nil
+}
+
+// AddMITMScope 校验格式合法性后向运行中 Core 热添加一条抓包范围。
+func (s *Service) AddMITMScope(ctx context.Context, scope mitm.Scope) error {
+	if err := mitm.ValidateScope(scope); err != nil {
+		return fmt.Errorf("%w: %w", ipc.ErrInvalidRequest, err)
+	}
+	if err := s.ctrl.AddMITMScope(ctx, scope); err != nil {
+		return fmt.Errorf("add mitm scope: %w", err)
+	}
+	return nil
+}
+
+// RemoveMITMScope 校验 ID 非空后从运行中 Core 热移除指定抓包范围。
+func (s *Service) RemoveMITMScope(ctx context.Context, req ipc.MITMRemoveScopeRequest) error {
+	if strings.TrimSpace(req.ID) == "" {
+		return fmt.Errorf("%w: scope id is required", ipc.ErrInvalidRequest)
+	}
+	if err := s.ctrl.RemoveMITMScope(ctx, req.ID); err != nil {
+		return fmt.Errorf("remove mitm scope: %w", err)
+	}
+	return nil
+}
+
+// MITMCaptures 按组合筛选条件查询内存抓包摘要及三栏树统计。
+func (s *Service) MITMCaptures(ctx context.Context, filter mitm.CaptureFilter) (mitm.CaptureListResult, error) {
+	resp, err := s.ctrl.MITMCaptures(ctx, filter)
+	if err != nil {
+		return mitm.CaptureListResult{}, fmt.Errorf("mitm captures: %w", err)
+	}
+	return resp, nil
+}
+
+// ClearMITMCaptures 清空当前抓包内存缓冲区。
+func (s *Service) ClearMITMCaptures(ctx context.Context) error {
+	if err := s.ctrl.ClearMITMCaptures(ctx); err != nil {
+		return fmt.Errorf("clear mitm captures: %w", err)
+	}
+	return nil
+}
+
+// MITMCaptureDetail 校验条目 ID 非空后读取单条完整抓包详情。
+func (s *Service) MITMCaptureDetail(ctx context.Context, req ipc.MITMCaptureDetailRequest) (mitm.Entry, error) {
+	if strings.TrimSpace(req.ID) == "" {
+		return mitm.Entry{}, fmt.Errorf("%w: capture id is required", ipc.ErrInvalidRequest)
+	}
+	entry, err := s.ctrl.MITMCaptureDetail(ctx, req.ID)
+	if err != nil {
+		return mitm.Entry{}, fmt.Errorf("mitm capture detail: %w", err)
+	}
+	return entry, nil
+}
+
+// MITMExportEntries 按筛选条件拉取完整抓包记录集合供 HAR 导出。
+func (s *Service) MITMExportEntries(ctx context.Context, filter mitm.CaptureFilter) ([]mitm.Entry, error) {
+	entries, err := s.ctrl.MITMExportEntries(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("mitm export entries: %w", err)
+	}
+	return entries, nil
 }
 
 // Run 启动 Helper IPC 服务端并阻塞至 ctx 取消；退出前强制停止 Core 以释放 TUN 与路由资源。

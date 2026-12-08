@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rayz2099/kite/internal/dns"
+	"github.com/rayz2099/kite/internal/mitm"
 	"github.com/rayz2099/kite/internal/rule"
 )
 
@@ -57,6 +58,17 @@ type SynthOptions struct {
 	RuleSets []map[string]any
 	// CustomRuleSetRefs 为自定义规则集及其动作映射列表。
 	CustomRuleSetRefs []rule.CustomRuleSetRef
+	// MITM 非空时将 Root CA 路径与抓包范围表注入生成的 sing-box 配置。
+	MITM *MITMSynthConfig
+}
+
+// MITMSynthConfig 定义注入 sing-box 配置的 MITM 引擎参数（由 Kite 控制面统一持有 CA 与持久化状态）。
+type MITMSynthConfig struct {
+	CertificatePath string       `json:"certificate_path"`
+	KeyPath         string       `json:"key_path"`
+	Enabled         bool         `json:"enabled"`
+	MaxBodyBytes    int          `json:"max_body_bytes,omitempty"`
+	Scopes          []mitm.Scope `json:"scopes,omitempty"`
 }
 
 // Synthesize 将订阅节点与内置平台模板合成为可直接交由 sing-box Core 校验运行的完整 JSON 配置。
@@ -645,6 +657,55 @@ func applyLocalOverrides(doc map[string]any, opts SynthOptions) {
 				cacheFile["path"] = filepath.Join(dataDir, defaultCacheFileName)
 			}
 		}
+	}
+
+	applyMITMConfig(doc, opts.MITM)
+}
+
+func applyMITMConfig(doc map[string]any, cfg *MITMSynthConfig) {
+	if cfg == nil {
+		return
+	}
+	certPath := strings.TrimSpace(cfg.CertificatePath)
+	keyPath := strings.TrimSpace(cfg.KeyPath)
+	if certPath == "" || keyPath == "" {
+		return
+	}
+	maxBody := cfg.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = mitm.DefaultMaxBodyBytes
+	}
+	scopes := make([]map[string]any, 0, len(cfg.Scopes))
+	for _, s := range cfg.Scopes {
+		entry := map[string]any{
+			"id": s.ID,
+		}
+		if len(s.Domain) > 0 {
+			entry["domain"] = s.Domain
+		}
+		if len(s.DomainSuffix) > 0 {
+			entry["domain_suffix"] = s.DomainSuffix
+		}
+		if len(s.ProcessName) > 0 {
+			entry["process_name"] = s.ProcessName
+		}
+		if len(s.ProcessID) > 0 {
+			entry["process_id"] = s.ProcessID
+		}
+		if len(s.ClientIP) > 0 {
+			entry["client_ip"] = s.ClientIP
+		}
+		scopes = append(scopes, entry)
+	}
+	// 由 Kite 控制面持有 <DataDir>/mitm.json，关闭内核 sidecar 持久化以免两套状态冲突。
+	doc["mitm"] = map[string]any{
+		"certificate_path": certPath,
+		"key_path":         keyPath,
+		"auto_generate":    false,
+		"disable_persist":  true,
+		"enabled":          cfg.Enabled,
+		"max_body_bytes":   maxBody,
+		"scopes":           scopes,
 	}
 }
 

@@ -1,0 +1,301 @@
+package mitm
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+const (
+	// DefaultMaxBodyBytes 默认单条请求/响应体抓包上限为 1 MiB。
+	DefaultMaxBodyBytes = 1 << 20
+	configFileName      = "mitm.json"
+)
+
+var (
+	// ErrInvalidConfig 表示 MITM 配置或数据目录不合法。
+	ErrInvalidConfig = errors.New("mitm: invalid config")
+	// ErrScopeExists 表示存在同 ID 的抓包范围条目。
+	ErrScopeExists = errors.New("mitm: scope already exists")
+	// ErrScopeNotFound 表示目标抓包范围条目不存在。
+	ErrScopeNotFound = errors.New("mitm: scope not found")
+	// ErrCaptureNotFound 表示指定 ID 的抓包记录已被覆盖或不存在。
+	ErrCaptureNotFound = errors.New("mitm: capture entry not found")
+)
+
+// Scope 定义单条 HTTPS/HTTP 解密白名单规则（域名、进程名、PID、客户端 IP 多维度任意组合）。
+type Scope struct {
+	ID           string   `json:"id"`
+	Domain       []string `json:"domain,omitempty"`
+	DomainSuffix []string `json:"domain_suffix,omitempty"`
+	ProcessName  []string `json:"process_name,omitempty"`
+	ProcessID    []uint32 `json:"process_id,omitempty"`
+	ClientIP     []string `json:"client_ip,omitempty"`
+}
+
+// Config 描述持久化在 <dataDir>/mitm.json 的抓包开关与范围表。
+type Config struct {
+	Enabled      bool    `json:"enabled"`
+	MaxBodyBytes int     `json:"max_body_bytes,omitempty"`
+	Scopes       []Scope `json:"scopes"`
+}
+
+// DefaultConfig 返回安全的默认 MITM 配置（默认关闭，最大 1 MiB 截断采样）。
+func DefaultConfig() Config {
+	return Config{
+		Enabled:      false,
+		MaxBodyBytes: DefaultMaxBodyBytes,
+		Scopes:       []Scope{},
+	}
+}
+
+// Normalize 规整配置默认值并保证切片非 nil。
+func (c Config) Normalize() Config {
+	out := c
+	if out.MaxBodyBytes <= 0 {
+		out.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if out.Scopes == nil {
+		out.Scopes = []Scope{}
+	} else {
+		copied := make([]Scope, len(out.Scopes))
+		for i, s := range out.Scopes {
+			copied[i] = normalizeScope(s)
+		}
+		out.Scopes = copied
+	}
+	return out
+}
+
+func normalizeScope(s Scope) Scope {
+	return Scope{
+		ID:           strings.TrimSpace(s.ID),
+		Domain:       trimSlice(s.Domain),
+		DomainSuffix: trimSlice(s.DomainSuffix),
+		ProcessName:  trimSlice(s.ProcessName),
+		ProcessID:    append([]uint32(nil), s.ProcessID...),
+		ClientIP:     trimSlice(s.ClientIP),
+	}
+}
+
+func trimSlice(src []string) []string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(src))
+	for _, item := range src {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// Validate 严格校验 Scope 唯一性、通配符禁令、正则表达式与 ClientIP 格式。
+func (c Config) Validate() error {
+	if c.MaxBodyBytes < 0 {
+		return fmt.Errorf("max_body_bytes must be non-negative: %w", ErrInvalidConfig)
+	}
+	seen := make(map[string]struct{}, len(c.Scopes))
+	for _, s := range c.Scopes {
+		if err := ValidateScope(s); err != nil {
+			return err
+		}
+		if _, exists := seen[s.ID]; exists {
+			return fmt.Errorf("duplicate scope id %q: %w", s.ID, ErrScopeExists)
+		}
+		seen[s.ID] = struct{}{}
+	}
+	return nil
+}
+
+// ValidateScope 校验单条 Scope：必须含 ID 与至少一种匹配条件，并禁止全站或全网段通配符。
+func ValidateScope(s Scope) error {
+	norm := normalizeScope(s)
+	if norm.ID == "" {
+		return fmt.Errorf("scope id is required: %w", ErrInvalidConfig)
+	}
+	if len(norm.Domain) == 0 &&
+		len(norm.DomainSuffix) == 0 &&
+		len(norm.ProcessName) == 0 &&
+		len(norm.ProcessID) == 0 &&
+		len(norm.ClientIP) == 0 {
+		return fmt.Errorf("scope %q requires at least one matcher: %w", norm.ID, ErrInvalidConfig)
+	}
+	for _, d := range norm.Domain {
+		if isWildcardHost(d) {
+			return fmt.Errorf("global wildcard domain %q is forbidden: %w", d, ErrInvalidConfig)
+		}
+	}
+	for _, d := range norm.DomainSuffix {
+		if isWildcardHost(d) {
+			return fmt.Errorf("global wildcard domain_suffix %q is forbidden: %w", d, ErrInvalidConfig)
+		}
+	}
+	for _, pattern := range norm.ProcessName {
+		if _, err := regexp.Compile(pattern); err != nil {
+			return fmt.Errorf("invalid process_name regex %q: %w", pattern, err)
+		}
+	}
+	for _, pid := range norm.ProcessID {
+		if pid == 0 {
+			return fmt.Errorf("process_id 0 is invalid: %w", ErrInvalidConfig)
+		}
+	}
+	for _, rawIP := range norm.ClientIP {
+		if strings.Contains(rawIP, "/") {
+			pfx, err := netip.ParsePrefix(rawIP)
+			if err != nil {
+				return fmt.Errorf("invalid client_ip prefix %q: %w", rawIP, err)
+			}
+			if pfx.Bits() == 0 {
+				return fmt.Errorf("global wildcard client_ip %q is forbidden: %w", rawIP, ErrInvalidConfig)
+			}
+			continue
+		}
+		if _, err := netip.ParseAddr(rawIP); err != nil {
+			return fmt.Errorf("invalid client_ip %q: %w", rawIP, err)
+		}
+	}
+	return nil
+}
+
+func isWildcardHost(host string) bool {
+	cleaned := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return cleaned == "*" || cleaned == "*.*"
+}
+
+// Store 线程安全地持久化管理 <dataDir>/mitm.json，成为重启或订阅热重载后的单一真源。
+type Store struct {
+	mu   sync.Mutex
+	path string
+}
+
+// NewStore 初始化指向 <dataDir>/mitm.json 的持久化存储。
+func NewStore(dataDir string) (*Store, error) {
+	trimmed := strings.TrimSpace(dataDir)
+	if trimmed == "" {
+		return nil, fmt.Errorf("empty mitm data directory: %w", ErrInvalidConfig)
+	}
+	if err := os.MkdirAll(trimmed, 0o755); err != nil {
+		return nil, fmt.Errorf("create mitm data dir: %w", err)
+	}
+	return &Store{path: filepath.Join(trimmed, configFileName)}, nil
+}
+
+// Load 读取已持久化的 MITM 配置；文件不存在时返回 DefaultConfig。
+func (s *Store) Load() (Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadLocked()
+}
+
+func (s *Store) loadLocked() (Config, error) {
+	raw, err := os.ReadFile(s.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return DefaultConfig(), nil
+		}
+		return Config{}, fmt.Errorf("read mitm config: %w", err)
+	}
+	var cfg Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return Config{}, fmt.Errorf("decode mitm config: %w", err)
+	}
+	return cfg.Normalize(), nil
+}
+
+// Save 校验并原子落盘 MITM 配置。
+func (s *Store) Save(cfg Config) (Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveLocked(cfg)
+}
+
+func (s *Store) saveLocked(cfg Config) (Config, error) {
+	norm := cfg.Normalize()
+	if err := norm.Validate(); err != nil {
+		return Config{}, err
+	}
+	raw, err := json.MarshalIndent(norm, "", "  ")
+	if err != nil {
+		return Config{}, fmt.Errorf("encode mitm config: %w", err)
+	}
+	raw = append(raw, '\n')
+	tmpPath := s.path + ".tmp"
+	if err := os.WriteFile(tmpPath, raw, 0o600); err != nil {
+		return Config{}, fmt.Errorf("write temp mitm config: %w", err)
+	}
+	if err := os.Rename(tmpPath, s.path); err != nil {
+		_ = os.Remove(tmpPath)
+		return Config{}, fmt.Errorf("replace mitm config: %w", err)
+	}
+	return norm, nil
+}
+
+// SetEnabled 更新持久化开关并返回保存后的最新配置。
+func (s *Store) SetEnabled(enabled bool) (Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Enabled = enabled
+	return s.saveLocked(cfg)
+}
+
+// AddScope 校验并追加新的 MITM Scope。
+func (s *Store) AddScope(scope Scope) (Config, error) {
+	norm := normalizeScope(scope)
+	if err := ValidateScope(norm); err != nil {
+		return Config{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	for _, item := range cfg.Scopes {
+		if item.ID == norm.ID {
+			return Config{}, fmt.Errorf("scope %q: %w", norm.ID, ErrScopeExists)
+		}
+	}
+	cfg.Scopes = append(cfg.Scopes, norm)
+	return s.saveLocked(cfg)
+}
+
+// RemoveScope 按 ID 删除指定的 MITM Scope。
+func (s *Store) RemoveScope(id string) (Config, error) {
+	trimmed := strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	next := make([]Scope, 0, len(cfg.Scopes))
+	found := false
+	for _, item := range cfg.Scopes {
+		if item.ID == trimmed {
+			found = true
+			continue
+		}
+		next = append(next, item)
+	}
+	if !found {
+		return Config{}, fmt.Errorf("scope %q: %w", trimmed, ErrScopeNotFound)
+	}
+	cfg.Scopes = next
+	return s.saveLocked(cfg)
+}

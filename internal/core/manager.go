@@ -24,6 +24,8 @@ import (
 	"github.com/sagernet/sing-box/protocol/group"
 	singjson "github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/service"
+
+	"github.com/rayz2099/kite/internal/mitm"
 )
 
 const (
@@ -56,6 +58,8 @@ type Manager struct {
 	ifaceBindings  map[string]string
 	watchCancel    context.CancelFunc
 	watchWG        sync.WaitGroup
+	mitmBuf        *mitm.CaptureBuffer
+	mitmWG         sync.WaitGroup
 }
 
 // New 创建 Core 管理器，显式注入日志器以避免包级可变状态。
@@ -66,6 +70,7 @@ func New(logger *slog.Logger) *Manager {
 		logger:        log,
 		probe:         osInterfaceProbe{},
 		watchInterval: defaultIfaceWatchInterval,
+		mitmBuf:       mitm.NewCaptureBuffer(mitm.DefaultCaptureCapacity),
 	}
 }
 
@@ -403,6 +408,7 @@ func (m *Manager) startPreparedLocked(profileID string, opts option.Options, tun
 	m.lastSampleAt = time.Time{}
 	m.lastSampleUp = 0
 	m.lastSampleDown = 0
+	m.startMITMCaptureLocked(coreCtx)
 	return nil
 }
 
@@ -435,6 +441,7 @@ func (m *Manager) stopInstanceLocked() error {
 	if cancel != nil {
 		cancel()
 	}
+	m.mitmWG.Wait()
 	if inst == nil {
 		return nil
 	}

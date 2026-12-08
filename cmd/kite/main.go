@@ -33,7 +33,7 @@ const (
 	minHeight    = 560
 )
 
-var appVersion = "0.0.8"
+var appVersion = "0.0.9-alpha.1"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -234,6 +234,7 @@ func run(args []string) error {
 	mygo.App.OnQuit(func() {
 		cancelApp()
 		bgWG.Wait()
+		_ = svc.Close(context.Background())
 		if trayCtrl != nil {
 			trayCtrl.Close()
 		}

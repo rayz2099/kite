@@ -135,6 +135,7 @@ func NewRootCmd(opts Options) (*cobra.Command, func()) {
 		newRuleCmd(rt),
 		newDNSCmd(rt),
 		newRuleSetCmd(rt),
+		newMITMCmd(rt),
 		newActivityCmd(rt),
 		newLogsCmd(rt),
 		newSettingsCmd(rt),
@@ -250,8 +251,9 @@ func buildDefaultService(rc RuntimeConfig) (*app.KiteService, io.Closer, error) 
 	}
 
 	return svc, closerFunc(func() error {
+		closeErr := svc.Close(context.Background())
 		ipcClient.CloseIdleConnections()
-		return nil
+		return closeErr
 	}), nil
 }
 

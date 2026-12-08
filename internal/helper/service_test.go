@@ -12,6 +12,7 @@ import (
 
 	"github.com/rayz2099/kite/internal/helper"
 	"github.com/rayz2099/kite/internal/ipc"
+	"github.com/rayz2099/kite/internal/mitm"
 )
 
 type fakeCoreController struct {
@@ -24,6 +25,9 @@ type fakeCoreController struct {
 	delays     map[string]uint16
 	activity   ipc.ActivityResponse
 	routeMatch ipc.RouteMatchResponse
+	mitmStatus ipc.MITMStatusResponse
+	mitmList   mitm.CaptureListResult
+	mitmEntry  mitm.Entry
 	err        error
 }
 
@@ -152,6 +156,101 @@ func (f *fakeCoreController) MatchRoute(
 		resp.Network = network
 	}
 	return resp, nil
+}
+
+func (f *fakeCoreController) MITMStatus(_ context.Context) (ipc.MITMStatusResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return ipc.MITMStatusResponse{}, f.err
+	}
+	return f.mitmStatus, nil
+}
+
+func (f *fakeCoreController) SetMITMEnabled(_ context.Context, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.mitmStatus.Enabled = enabled
+	return nil
+}
+
+func (f *fakeCoreController) SetMITMPaused(_ context.Context, paused bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.mitmStatus.Paused = paused
+	return nil
+}
+
+func (f *fakeCoreController) AddMITMScope(_ context.Context, scope mitm.Scope) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.mitmStatus.Scopes = append(f.mitmStatus.Scopes, scope)
+	return nil
+}
+
+func (f *fakeCoreController) RemoveMITMScope(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	filtered := f.mitmStatus.Scopes[:0]
+	for _, s := range f.mitmStatus.Scopes {
+		if s.ID != id {
+			filtered = append(filtered, s)
+		}
+	}
+	f.mitmStatus.Scopes = filtered
+	return nil
+}
+
+func (f *fakeCoreController) MITMCaptures(_ context.Context, _ mitm.CaptureFilter) (mitm.CaptureListResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return mitm.CaptureListResult{}, f.err
+	}
+	return f.mitmList, nil
+}
+
+func (f *fakeCoreController) ClearMITMCaptures(_ context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.mitmList = mitm.CaptureListResult{}
+	return nil
+}
+
+func (f *fakeCoreController) MITMCaptureDetail(_ context.Context, _ string) (mitm.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return mitm.Entry{}, f.err
+	}
+	return f.mitmEntry, nil
+}
+
+func (f *fakeCoreController) MITMExportEntries(_ context.Context, _ mitm.CaptureFilter) ([]mitm.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.mitmEntry.ID != "" {
+		return []mitm.Entry{f.mitmEntry}, nil
+	}
+	return nil, nil
 }
 
 func tempHelperSocket(t *testing.T) string {

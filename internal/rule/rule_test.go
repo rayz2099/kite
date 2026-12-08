@@ -391,8 +391,8 @@ func TestBuildRoutePriorityAndPlatforms(t *testing.T) {
 			{"block quic", idxQUIC},
 			{"ad-block", idxAdBlock},
 			{"custom ruleset", idxCustomRS},
-			{"cn ruleset", idxCNRuleSet},
 			{"ai proxy", idxAI},
+			{"cn ruleset", idxCNRuleSet},
 			{"tun resolve", idxResolve},
 		}
 		for i, item := range ordered {

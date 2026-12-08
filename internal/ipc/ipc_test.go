@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rayz2099/kite/internal/ipc"
+	"github.com/rayz2099/kite/internal/mitm"
 )
 
 type stubHandler struct {
@@ -35,6 +36,11 @@ type stubHandler struct {
 	activityErr    error
 	routeMatchResp ipc.RouteMatchResponse
 	routeMatchErr  error
+	mitmStatusResp ipc.MITMStatusResponse
+	mitmCaptures   mitm.CaptureListResult
+	mitmDetail     mitm.Entry
+	mitmExport     []mitm.Entry
+	mitmErr        error
 
 	lastStart      ipc.StartRequest
 	lastReload     ipc.StartRequest
@@ -43,6 +49,9 @@ type stubHandler struct {
 	lastSelect     ipc.SelectRequest
 	lastURLTest    ipc.URLTestRequest
 	lastRouteMatch ipc.RouteMatchRequest
+	lastMITMScope  mitm.Scope
+	lastMITMToggle bool
+	clearCalled    bool
 	stopCalls      int
 }
 
@@ -126,6 +135,64 @@ func (h *stubHandler) MatchRoute(_ context.Context, req ipc.RouteMatchRequest) (
 	defer h.mu.Unlock()
 	h.lastRouteMatch = req
 	return h.routeMatchResp, h.routeMatchErr
+}
+
+func (h *stubHandler) MITMStatus(_ context.Context) (ipc.MITMStatusResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mitmStatusResp, h.mitmErr
+}
+
+func (h *stubHandler) SetMITMEnabled(_ context.Context, req ipc.MITMToggleRequest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastMITMToggle = req.Enabled
+	return h.mitmErr
+}
+
+func (h *stubHandler) SetMITMPaused(_ context.Context, req ipc.MITMToggleRequest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastMITMToggle = req.Enabled
+	return h.mitmErr
+}
+
+func (h *stubHandler) AddMITMScope(_ context.Context, scope mitm.Scope) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastMITMScope = scope
+	return h.mitmErr
+}
+
+func (h *stubHandler) RemoveMITMScope(_ context.Context, _ ipc.MITMRemoveScopeRequest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mitmErr
+}
+
+func (h *stubHandler) MITMCaptures(_ context.Context, _ mitm.CaptureFilter) (mitm.CaptureListResult, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mitmCaptures, h.mitmErr
+}
+
+func (h *stubHandler) ClearMITMCaptures(_ context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.clearCalled = true
+	return h.mitmErr
+}
+
+func (h *stubHandler) MITMCaptureDetail(_ context.Context, _ ipc.MITMCaptureDetailRequest) (mitm.Entry, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mitmDetail, h.mitmErr
+}
+
+func (h *stubHandler) MITMExportEntries(_ context.Context, _ mitm.CaptureFilter) ([]mitm.Entry, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mitmExport, h.mitmErr
 }
 
 func tempSocketPath(t *testing.T) string {
@@ -613,5 +680,63 @@ func TestRouteMatchRoundTrip(t *testing.T) {
 				t.Fatalf("handler received req = %#v, want %#v", h.lastRouteMatch, tc.req)
 			}
 		})
+	}
+}
+
+func TestClientServerMITMRoundtrip(t *testing.T) {
+	t.Parallel()
+
+	handler := &stubHandler{
+		mitmStatusResp: ipc.MITMStatusResponse{
+			Enabled:      true,
+			Paused:       false,
+			Scopes:       []mitm.Scope{{ID: "s1", Domain: []string{"api.example.com"}}},
+			CaptureCount: 1,
+		},
+		mitmCaptures: mitm.CaptureListResult{
+			Total: 1,
+			Items: []mitm.EntrySummary{{ID: "cap-1", Host: "api.example.com", Method: "GET", Path: "/v1", Status: 200}},
+		},
+		mitmDetail: mitm.Entry{ID: "cap-1", Host: "api.example.com", Method: "GET", Path: "/v1", Status: 200, Complete: true},
+		mitmExport: []mitm.Entry{{ID: "cap-1", Host: "api.example.com"}},
+	}
+
+	_, client, _, _ := startTestServer(t, handler)
+	ctx := context.Background()
+
+	st, err := client.MITMStatus(ctx)
+	if err != nil || !reflect.DeepEqual(st, handler.mitmStatusResp) {
+		t.Fatalf("MITMStatus() = (%+v, %v), want %+v", st, err, handler.mitmStatusResp)
+	}
+	if err := client.SetMITMEnabled(ctx, ipc.MITMToggleRequest{Enabled: true}); err != nil {
+		t.Fatalf("SetMITMEnabled() error = %v", err)
+	}
+	if err := client.SetMITMPaused(ctx, ipc.MITMToggleRequest{Enabled: true}); err != nil {
+		t.Fatalf("SetMITMPaused() error = %v", err)
+	}
+	scope := mitm.Scope{ID: "s2", ClientIP: []string{"192.168.1.50"}}
+	if err := client.AddMITMScope(ctx, scope); err != nil {
+		t.Fatalf("AddMITMScope() error = %v", err)
+	}
+	if !reflect.DeepEqual(handler.lastMITMScope, scope) {
+		t.Fatalf("lastMITMScope = %+v, want %+v", handler.lastMITMScope, scope)
+	}
+	if err := client.RemoveMITMScope(ctx, ipc.MITMRemoveScopeRequest{ID: "s2"}); err != nil {
+		t.Fatalf("RemoveMITMScope() error = %v", err)
+	}
+	caps, err := client.MITMCaptures(ctx, mitm.CaptureFilter{Domain: "example.com"})
+	if err != nil || len(caps.Items) != 1 || caps.Items[0].ID != "cap-1" {
+		t.Fatalf("MITMCaptures() = (%+v, %v)", caps, err)
+	}
+	detail, err := client.MITMCaptureDetail(ctx, ipc.MITMCaptureDetailRequest{ID: "cap-1"})
+	if err != nil || detail.ID != "cap-1" {
+		t.Fatalf("MITMCaptureDetail() = (%+v, %v)", detail, err)
+	}
+	exported, err := client.MITMExportEntries(ctx, mitm.CaptureFilter{})
+	if err != nil || len(exported) != 1 {
+		t.Fatalf("MITMExportEntries() = (%+v, %v)", exported, err)
+	}
+	if err := client.ClearMITMCaptures(ctx); err != nil {
+		t.Fatalf("ClearMITMCaptures() error = %v", err)
 	}
 }

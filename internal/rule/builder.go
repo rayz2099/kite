@@ -111,7 +111,15 @@ func BuildRoute(opts BuildOptions) map[string]any {
 		}
 	}
 
-	// 9. 中国大陆域名、IP 段及常见国内云厂商后缀直连。
+	// 9. 精选 AI 与开发者服务强制走代理出站（优先于 geosite-cn/geoip-cn，避免部分 Google/Cloud 服务被误判直连）。
+	if cfg.Presets.AIProxy {
+		rules = append(rules, map[string]any{
+			"domain_suffix": slices.Clone(aiProxySuffixes),
+			"outbound":      OutboundProxy,
+		})
+	}
+
+	// 10. 中国大陆域名、IP 段及常见国内云厂商后缀直连。
 	if cfg.Presets.CNDirect {
 		rules = append(rules,
 			map[string]any{
@@ -123,14 +131,6 @@ func BuildRoute(opts BuildOptions) map[string]any {
 				"outbound": OutboundDirect,
 			},
 		)
-	}
-
-	// 10. 精选 AI 与开发者服务强制走代理出站。
-	if cfg.Presets.AIProxy {
-		rules = append(rules, map[string]any{
-			"domain_suffix": slices.Clone(aiProxySuffixes),
-			"outbound":      OutboundProxy,
-		})
 	}
 
 	// 11. TUN 兜底解析为 IPv4，减少双栈环境下的连接超时与回退抖动。

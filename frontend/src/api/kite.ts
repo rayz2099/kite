@@ -2,20 +2,29 @@ import {
   KiteService,
   type ActivitySnapshot,
   type AppState,
+  type CaptureFilter,
+  type CaptureGroups,
+  type CaptureListResult,
   type Config as RuleSetConfig,
   type ConnectionSummary,
   type CoreStatus,
   type CustomRule,
   type CustomRuleSet,
   type DnsConfig,
+  type Entry,
+  type EntrySummary,
+  type GroupCount,
   type HostEntry,
   type ItemStatus,
+  type MITMStatus,
+  type OnboardingInfo,
   type PolicyGroup,
   type Presets,
   type RouteMatchResult,
   type RuleConfig,
   type RuleSetState,
   type RuleSetSyncSummary,
+  type Scope,
   type Settings,
   type SubscriptionItem,
   type SyncItemResult,
@@ -49,13 +58,21 @@ export type SubscriptionFormat =
 export type {
   ActivitySnapshot,
   AppState,
+  CaptureFilter,
+  CaptureGroups,
+  CaptureListResult,
   ConnectionSummary,
   CoreStatus,
   CustomRule,
   CustomRuleSet,
   DnsConfig,
+  Entry,
+  EntrySummary,
+  GroupCount,
   HostEntry,
   ItemStatus,
+  MITMStatus,
+  OnboardingInfo,
   PolicyGroup,
   Presets,
   RouteMatchResult,
@@ -63,6 +80,7 @@ export type {
   RuleSetConfig,
   RuleSetState,
   RuleSetSyncSummary,
+  Scope,
   Settings,
   SubscriptionItem,
   SyncItemResult,
@@ -341,4 +359,76 @@ export async function setSubscriptionKiteRules(
   enabled: boolean,
 ): Promise<SubscriptionItem> {
   return KiteService.setSubscriptionKiteRules(id, enabled);
+}
+
+/** 读取当前 MITM 解密开关、抓包范围、Root CA 信任状态与内存抓包统计。 */
+export async function getMITMStatus(): Promise<MITMStatus> {
+  return KiteService.getMITMStatus();
+}
+
+/** 开启或关闭 HTTPS/HTTP 明文解密开关，并在 Core 运行中时尝试热更新。 */
+export async function setMITMEnabled(enabled: boolean): Promise<MITMStatus> {
+  return KiteService.setMITMEnabled(enabled);
+}
+
+/** 暂停或恢复向内存抓包环形缓冲区写入新事件。 */
+export async function setMITMPaused(paused: boolean): Promise<MITMStatus> {
+  return KiteService.setMITMPaused(paused);
+}
+
+/** 添加并持久化抓包范围规则（域名、进程或客户端 IP），运行中同步热加载。 */
+export async function addMITMScope(scope: Scope): Promise<MITMStatus> {
+  return KiteService.addMITMScope(scope);
+}
+
+/** 按 ID 删除抓包范围规则，运行中同步从内存引擎移除。 */
+export async function removeMITMScope(id: string): Promise<MITMStatus> {
+  return KiteService.removeMITMScope(id);
+}
+
+/** 将 Kite Root CA 安装到当前操作系统的受信任根证书存储。 */
+export async function installMITMCA(): Promise<MITMStatus> {
+  return KiteService.installMITMCA();
+}
+
+/** 读取 PEM 格式 Root CA 公钥证书文本，供手工拷贝与导入。 */
+export async function exportMITMCACertPEM(): Promise<string> {
+  return KiteService.exportMITMCACertPEM();
+}
+
+/** 启动局域网移动端证书分发 HTTP 服务并返回二维码连接指引。 */
+export async function startMITMOnboarding(): Promise<OnboardingInfo> {
+  return KiteService.startMITMOnboarding();
+}
+
+/** 关闭局域网移动端证书分发 HTTP 服务，释放临时端口。 */
+export async function stopMITMOnboarding(): Promise<void> {
+  return KiteService.stopMITMOnboarding();
+}
+
+/** 按进程、客户端 IP、域名与关键词筛选查询内存抓包摘要列表及分组统计。 */
+export async function listMITMCaptures(
+  filter: CaptureFilter,
+): Promise<CaptureListResult> {
+  return KiteService.listMITMCaptures(filter);
+}
+
+/** 读取单条抓包记录的完整明文请求/响应头与正文详情。 */
+export async function getMITMCaptureDetail(id: string): Promise<Entry> {
+  return KiteService.getMITMCaptureDetail(id);
+}
+
+/** 清空内存中的所有抓包缓冲区条目。 */
+export async function clearMITMCaptures(): Promise<void> {
+  return KiteService.clearMITMCaptures();
+}
+
+/** 将指定 ID 的抓包条目格式化为可直接执行的单行 cURL 命令。 */
+export async function exportMITMCURL(id: string): Promise<string> {
+  return KiteService.exportMITMCURL(id);
+}
+
+/** 按当前筛选条件将抓包记录导出为 HAR 1.2 JSON 文本。 */
+export async function exportMITMHAR(filter: CaptureFilter): Promise<string> {
+  return KiteService.exportMITMHAR(filter);
 }

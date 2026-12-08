@@ -18,6 +18,7 @@ import (
 	"github.com/rayz2099/kite/internal/helper"
 	"github.com/rayz2099/kite/internal/ipc"
 	"github.com/rayz2099/kite/internal/logging"
+	"github.com/rayz2099/kite/internal/mitm"
 	"github.com/rayz2099/kite/internal/profile"
 	"github.com/rayz2099/kite/internal/rule"
 	"github.com/rayz2099/kite/internal/ruleset"
@@ -54,6 +55,8 @@ type Config struct {
 	RuleStore        *rule.Store
 	DNSStore         *dns.Store
 	RuleSetManager   *ruleset.Manager
+	MITMStore        *mitm.Store
+	MITMCA           *mitm.CAManager
 	Fetcher          *subscription.Fetcher
 	Logger        *slog.Logger
 	Platform      string
@@ -82,6 +85,9 @@ type KiteService struct {
 	ruleStore        *rule.Store
 	dnsStore         *dns.Store
 	ruleSetMgr       *ruleset.Manager
+	mitmStore        *mitm.Store
+	mitmCA           *mitm.CAManager
+	mitmOnboarding   *mitm.OnboardingServer
 	fetcher          *subscription.Fetcher
 	logger           *slog.Logger
 	platform         string
@@ -196,6 +202,22 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 			return nil, fmt.Errorf("init ruleset manager: %w", err)
 		}
 	}
+	mitmStore := cfg.MITMStore
+	if mitmStore == nil {
+		var err error
+		mitmStore, err = mitm.NewStore(dataDir)
+		if err != nil {
+			return nil, fmt.Errorf("init mitm store: %w", err)
+		}
+	}
+	mitmCA := cfg.MITMCA
+	if mitmCA == nil {
+		var err error
+		mitmCA, err = mitm.NewCAManager(dataDir)
+		if err != nil {
+			return nil, fmt.Errorf("init mitm ca manager: %w", err)
+		}
+	}
 
 	return &KiteService{
 		ipc:              cfg.IPCClient,
@@ -203,6 +225,9 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 		ruleStore:        ruleStore,
 		dnsStore:         dnsStore,
 		ruleSetMgr:       ruleSetMgr,
+		mitmStore:        mitmStore,
+		mitmCA:           mitmCA,
+		mitmOnboarding:   mitm.NewOnboardingServer(mitmCA),
 		fetcher:          fetcher,
 		logger:        logger,
 		platform:      platform,
@@ -663,6 +688,9 @@ func (s *KiteService) deriveRuntimeConfig(canonical []byte, st profile.State) ([
 		if err := s.attachKiteRuleInputs(&opts); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.attachMITMConfig(&opts); err != nil {
+		return nil, err
 	}
 	data, err := profile.Synthesize(opts)
 	if err != nil {

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/rayz2099/kite/internal/mitm"
 )
 
 const (
@@ -43,6 +45,8 @@ var (
 	ErrNotRunning = errors.New("ipc: core not running")
 	// ErrConflict 表示目标操作与当前运行状态冲突。
 	ErrConflict = errors.New("ipc: state conflict")
+	// ErrNotFound 表示请求的抓包记录或规则范围不存在。
+	ErrNotFound = errors.New("ipc: not found")
 	// ErrUnauthorized 表示调用方无权执行该本地控制请求。
 	ErrUnauthorized = errors.New("ipc: unauthorized")
 	// ErrUnsupportedTransport 表示当前平台尚未启用对应的传输协议实现。
@@ -202,4 +206,13 @@ type Handler interface {
 	URLTest(ctx context.Context, req URLTestRequest) (URLTestResponse, error)
 	Activity(ctx context.Context) (ActivityResponse, error)
 	MatchRoute(ctx context.Context, req RouteMatchRequest) (RouteMatchResponse, error)
+	MITMStatus(ctx context.Context) (MITMStatusResponse, error)
+	SetMITMEnabled(ctx context.Context, req MITMToggleRequest) error
+	SetMITMPaused(ctx context.Context, req MITMToggleRequest) error
+	AddMITMScope(ctx context.Context, scope mitm.Scope) error
+	RemoveMITMScope(ctx context.Context, req MITMRemoveScopeRequest) error
+	MITMCaptures(ctx context.Context, filter mitm.CaptureFilter) (mitm.CaptureListResult, error)
+	ClearMITMCaptures(ctx context.Context) error
+	MITMCaptureDetail(ctx context.Context, req MITMCaptureDetailRequest) (mitm.Entry, error)
+	MITMExportEntries(ctx context.Context, filter mitm.CaptureFilter) ([]mitm.Entry, error)
 }

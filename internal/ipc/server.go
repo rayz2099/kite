@@ -59,6 +59,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST "+PathPoliciesTest, s.handleURLTest)
 	s.mux.HandleFunc("GET "+PathActivity, s.handleActivity)
 	s.mux.HandleFunc("POST "+PathRouteMatch, s.handleRouteMatch)
+	s.registerMITMRoutes()
 }
 
 // Serve 监听本地端点并处理控制请求，在 ctx 取消时执行有界优雅关机。
@@ -338,6 +339,8 @@ func mapErrorToStatus(err error) (int, string) {
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, ErrUnauthorized):
 		return http.StatusForbidden, err.Error()
+	case errors.Is(err, ErrNotFound):
+		return http.StatusNotFound, err.Error()
 	case errors.Is(err, ErrNotRunning), errors.Is(err, ErrConflict):
 		return http.StatusConflict, err.Error()
 	default:
