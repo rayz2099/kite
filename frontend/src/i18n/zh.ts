@@ -3,8 +3,10 @@ import type { Messages } from "./en";
 /** 中文界面文案：保持 100% 纯中文表达，仅保留 TUN、URL、Clash、SS-URL、sing-box、GUI 等通用缩写。 */
 export const zh: Messages = {
   "nav.groupProxies": "代理",
+  "nav.groupHttp": "HTTP",
   "nav.activity": "活动",
   "nav.capture": "抓包",
+  "nav.decrypt": "解密",
   "nav.overview": "总览",
   "nav.policies": "策略",
   "nav.rules": "规则",
@@ -335,4 +337,11 @@ export const zh: Messages = {
   "capture.lanIps": "可用局域网 IP",
   "capture.iosGuide": "iOS：微信或相机扫码打开 URL 下载 .mobileconfig 描述文件，依次在「设置 -> 已下载描述文件」安装，并在「通用 -> 关于本机 -> 证书信任设置」中启用完全信任。",
   "capture.androidGuide": "Android：扫码下载 .crt 证书后在系统安全设置「从存储设备安装 CA 证书」，并在 Wi-Fi 高级选项中填入上方代理地址。",
+  "capture.configureDecrypt": "解密设置",
+  "decrypt.title": "HTTPS 解密",
+  "decrypt.subtitle": "配置 MITM 解密开关、受信任 Root CA 证书、解密范围与移动设备扫码接入。",
+  "decrypt.openCapture": "打开抓包",
+  "decrypt.mobileStart": "生成接入二维码",
+  "decrypt.mobileStop": "停止扫码服务",
+  "decrypt.mobileHint": "按需启动局域网证书分发 HTTP 服务，供同一 Wi-Fi 下的 iOS / Android 设备扫码下载证书。",
 };

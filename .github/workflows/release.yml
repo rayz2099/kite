@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      matrix: ${{ steps.meta.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,9 +33,16 @@ jobs:
         id: meta
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            echo "version=${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
+            resolved_version="${GITHUB_REF_NAME}"
           else
-            echo "version=${{ inputs.version || 'v0.0.1' }}" >> "${GITHUB_OUTPUT}"
+            resolved_version="${{ inputs.version || 'v0.0.1' }}"
+          fi
+          echo "version=${resolved_version}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${resolved_version}" == *-alpha* ]]; then
+            echo 'matrix={"include":[{"goos":"darwin","goarch":"arm64","runner":"macos-15"}]}' >> "${GITHUB_OUTPUT}"
+          else
+            echo 'matrix={"include":[{"goos":"darwin","goarch":"arm64","runner":"macos-15"},{"goos":"darwin","goarch":"amd64","runner":"macos-15"},{"goos":"windows","goarch":"amd64","runner":"ubuntu-latest"},{"goos":"windows","goarch":"arm64","runner":"ubuntu-latest"},{"goos":"linux","goarch":"amd64","runner":"ubuntu-latest"},{"goos":"linux","goarch":"arm64","runner":"ubuntu-latest"}]}' >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Setup pnpm
@@ -67,26 +75,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - goos: darwin
-            goarch: arm64
-            runner: macos-15
-          - goos: darwin
-            goarch: amd64
-            runner: macos-15
-          - goos: windows
-            goarch: amd64
-            runner: ubuntu-latest
-          - goos: windows
-            goarch: arm64
-            runner: ubuntu-latest
-          - goos: linux
-            goarch: amd64
-            runner: ubuntu-latest
-          - goos: linux
-            goarch: arm64
-            runner: ubuntu-latest
+      matrix: ${{ fromJson(needs.frontend.outputs.matrix) }}
 
     steps:
       - name: Checkout repository

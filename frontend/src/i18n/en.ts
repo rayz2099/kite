@@ -1,8 +1,10 @@
 /** English UI copy (Surge macOS style). Zero Chinese characters allowed. */
 export const en = {
   "nav.groupProxies": "Proxies",
+  "nav.groupHttp": "HTTP",
   "nav.activity": "Activity",
   "nav.capture": "Capture",
+  "nav.decrypt": "Decrypt",
   "nav.overview": "Overview",
   "nav.policies": "Policy",
   "nav.rules": "Rules",
@@ -333,6 +335,13 @@ export const en = {
   "capture.lanIps": "Detected LAN IPs",
   "capture.iosGuide": "iOS: Scan QR to download the .mobileconfig profile, install it in Settings -> Profile Downloaded, then enable full trust in General -> About -> Certificate Trust Settings.",
   "capture.androidGuide": "Android: Scan QR to download the .crt certificate, install it as a CA certificate in Security settings, and configure the Wi-Fi HTTP proxy shown above.",
+  "capture.configureDecrypt": "Decrypt Settings",
+  "decrypt.title": "HTTPS Decryption",
+  "decrypt.subtitle": "Manage MITM decryption, trusted Root CA certificate, scope rules, and mobile onboarding.",
+  "decrypt.openCapture": "Open Capture",
+  "decrypt.mobileStart": "Start QR Onboarding",
+  "decrypt.mobileStop": "Stop QR Server",
+  "decrypt.mobileHint": "Start an on-demand LAN certificate server so iOS and Android devices on the same Wi-Fi can scan and install the Root CA.",
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   ListFilter,
   Loader2,
+  LockOpen,
   RefreshCw,
   Rss,
   ScanSearch,
@@ -18,6 +19,7 @@ import { KiteLogo } from "./KiteLogo";
 export type NavTab =
   | "activity"
   | "capture"
+  | "decrypt"
   | "overview"
   | "policies"
   | "rules"
@@ -48,6 +50,11 @@ const PROXY_NAV_ITEMS: NavItem[] = [
   { id: "policies", labelKey: "nav.policies", icon: GitFork },
   { id: "rules", labelKey: "nav.rules", icon: ListFilter },
   { id: "sources", labelKey: "nav.sources", icon: Rss },
+];
+
+const HTTP_NAV_ITEMS: NavItem[] = [
+  { id: "capture", labelKey: "nav.capture", icon: ScanSearch },
+  { id: "decrypt", labelKey: "nav.decrypt", icon: LockOpen },
 ];
 
 /** 桌面主壳：复刻 Surge macOS 分组毛玻璃侧边栏与顶部浮动状态/接管胶囊栏。 */
@@ -123,11 +130,6 @@ export function AppShell({
               icon: Activity,
             })}
             {renderNavButton({
-              id: "capture",
-              labelKey: "nav.capture",
-              icon: ScanSearch,
-            })}
-            {renderNavButton({
               id: "overview",
               labelKey: "nav.overview",
               icon: LayoutGrid,
@@ -139,6 +141,13 @@ export function AppShell({
           </div>
           <div className="space-y-0.5">
             {PROXY_NAV_ITEMS.map(renderNavButton)}
+          </div>
+
+          <div className="px-3 pb-1 pt-4 text-[11px] font-medium text-[var(--text-muted)]">
+            {t("nav.groupHttp")}
+          </div>
+          <div className="space-y-0.5">
+            {HTTP_NAV_ITEMS.map(renderNavButton)}
           </div>
         </nav>
 

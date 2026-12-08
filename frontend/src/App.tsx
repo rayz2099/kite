@@ -46,6 +46,7 @@ import { AppShell, type NavTab } from "./components/AppShell";
 import { normalizeLocalePref, useI18n, type MessageKey } from "./i18n";
 import { ActivityPage } from "./pages/ActivityPage";
 import { CapturePage } from "./pages/CapturePage";
+import { DecryptPage } from "./pages/DecryptPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { PoliciesPage } from "./pages/PoliciesPage";
 import { RulesPage } from "./pages/RulesPage";
@@ -690,11 +691,20 @@ export function App() {
       {activeTab === "capture" && (
         <CapturePage
           core={state.core}
+          onNavigate={setActiveTab}
+          onError={setErrorMsg}
+        />
+      )}
+
+      {activeTab === "decrypt" && (
+        <DecryptPage
+          core={state.core}
           allowLan={settings.allowLan}
           mixedPort={settings.mixedPort || 1088}
           onEnableAllowLan={() =>
             handleUpdateSettings({ allowLan: true })
           }
+          onNavigate={setActiveTab}
           onError={setErrorMsg}
         />
       )}

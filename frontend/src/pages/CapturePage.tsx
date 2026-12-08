@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
-  Filter,
   Globe,
   Pause,
   Play,
@@ -32,17 +31,14 @@ import {
   setMITMEnabled,
   setMITMPaused,
 } from "../api/kite";
+import type { NavTab } from "../components/AppShell";
 import { CaptureInspector } from "../components/CaptureInspector";
 import { GlassSwitch } from "../components/GlassSwitch";
-import { MITMOnboardingModal } from "../components/MITMOnboardingModal";
-import { MITMScopeModal } from "../components/MITMScopeModal";
 import { useI18n } from "../i18n";
 
 interface CapturePageProps {
   core: CoreStatus;
-  allowLan: boolean;
-  mixedPort: number;
-  onEnableAllowLan: () => Promise<void>;
+  onNavigate: (tab: NavTab) => void;
   onError: (msg: string) => void;
 }
 
@@ -75,9 +71,7 @@ function formatCompactSize(reqBytes: number, respBytes: number): string {
 /** Proxyman 风格三栏抓包工作台：左侧进程/设备/域名筛选树、中间实时请求列表与右侧明文检查器。 */
 export function CapturePage({
   core,
-  allowLan,
-  mixedPort,
-  onEnableAllowLan,
+  onNavigate,
   onError,
 }: CapturePageProps) {
   const { t } = useI18n();
@@ -89,8 +83,6 @@ export function CapturePage({
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [busyToggle, setBusyToggle] = useState(false);
-  const [showScopes, setShowScopes] = useState(false);
-  const [showOnboarding, setShowOnboarding] = useState(false);
   const [openSections, setOpenSections] = useState({
     processes: true,
     devices: true,
@@ -288,18 +280,7 @@ export function CapturePage({
 
           <button
             type="button"
-            onClick={() => setShowScopes(true)}
-            className="glass-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] text-[var(--text-primary)] hover:bg-[var(--glass-subtle-hover)]"
-          >
-            <Filter className="h-3.5 w-3.5 text-sky-500" />
-            <span>
-              {t("capture.scopes")} ({status?.scopes.length ?? 0})
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowOnboarding(true)}
+            onClick={() => onNavigate("decrypt")}
             className="glass-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] text-[var(--text-primary)] hover:bg-[var(--glass-subtle-hover)]"
           >
             {status?.caTrusted ? (
@@ -307,7 +288,9 @@ export function CapturePage({
             ) : (
               <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
             )}
-            <span>{t("capture.caMobile")}</span>
+            <span>
+              {t("capture.configureDecrypt")} · {status?.scopes.length ?? 0}
+            </span>
           </button>
         </div>
 
@@ -502,25 +485,6 @@ export function CapturePage({
           />
         </div>
       </div>
-
-      {showScopes && status && (
-        <MITMScopeModal
-          scopes={status.scopes}
-          onUpdated={setStatus}
-          onClose={() => setShowScopes(false)}
-        />
-      )}
-
-      {showOnboarding && status && (
-        <MITMOnboardingModal
-          status={status}
-          allowLan={allowLan}
-          mixedPort={mixedPort}
-          onEnableAllowLan={onEnableAllowLan}
-          onUpdated={setStatus}
-          onClose={() => setShowOnboarding(false)}
-        />
-      )}
     </div>
   );
 }
