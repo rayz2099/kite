@@ -33,7 +33,7 @@ const (
 	minHeight    = 560
 )
 
-var appVersion = "0.0.9-alpha.2"
+var appVersion = "0.0.9-alpha.3"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -199,6 +199,8 @@ func run(args []string) error {
 			defer bgWG.Done()
 			svc.StartRuleSetScheduler(appCtx)
 		}()
+
+		svc.StartAgentHTTPAuto(appCtx)
 
 		if initialState.AutoStartProxy && initialState.ActiveProfileID != "" {
 			bgWG.Add(1)
@@ -374,6 +376,40 @@ func (d desktopRuntime) PickSubscriptionFile(ctx context.Context) (string, error
 		return "", nil
 	}
 	return paths[0], nil
+}
+
+// SaveFile 调起系统原生保存文件对话框，默认定位到用户 Downloads（若存在）或 Home 目录。
+func (d desktopRuntime) SaveFile(ctx context.Context, title, defaultName, filterName string, extensions []string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("save file dialog: %w", err)
+	}
+	var parent *mygo.Window
+	if d.parentWindow != nil {
+		parent = d.parentWindow()
+	}
+	defaultPath := defaultName
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		downloads := filepath.Join(home, "Downloads")
+		if info, statErr := os.Stat(downloads); statErr == nil && info.IsDir() {
+			defaultPath = filepath.Join(downloads, defaultName)
+		} else {
+			defaultPath = filepath.Join(home, defaultName)
+		}
+	}
+	opts := mygo.SaveDialogOptions{
+		Parent:            parent,
+		Title:             title,
+		DefaultPath:       defaultPath,
+		CreateDirectories: true,
+	}
+	if len(extensions) > 0 {
+		opts.Filters = []mygo.FileFilter{{Name: filterName, Extensions: extensions}}
+	}
+	path, err := mygo.Dialog.Save(opts)
+	if err != nil {
+		return "", fmt.Errorf("save file dialog: %w", err)
+	}
+	return path, nil
 }
 
 func (d desktopRuntime) Quit() {

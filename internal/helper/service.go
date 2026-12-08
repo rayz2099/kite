@@ -45,6 +45,8 @@ type CoreController interface {
 	ClearMITMCaptures(ctx context.Context) error
 	MITMCaptureDetail(ctx context.Context, id string) (mitm.Entry, error)
 	MITMExportEntries(ctx context.Context, filter mitm.CaptureFilter) ([]mitm.Entry, error)
+	UpsertMITMRewrite(ctx context.Context, rule mitm.RewriteRule) error
+	RemoveMITMRewrite(ctx context.Context, id string) error
 }
 
 // Config 定义 Helper 守护进程的监听端点与版本标识。
@@ -242,6 +244,28 @@ func (s *Service) RemoveMITMScope(ctx context.Context, req ipc.MITMRemoveScopeRe
 	}
 	if err := s.ctrl.RemoveMITMScope(ctx, req.ID); err != nil {
 		return fmt.Errorf("remove mitm scope: %w", err)
+	}
+	return nil
+}
+
+// UpsertMITMRewrite 校验规则合法性后向运行中 Core 热更新或安装一条 HTTP 重写规则。
+func (s *Service) UpsertMITMRewrite(ctx context.Context, rule mitm.RewriteRule) error {
+	if err := mitm.ValidateRewriteRule(rule); err != nil {
+		return fmt.Errorf("%w: %w", ipc.ErrInvalidRequest, err)
+	}
+	if err := s.ctrl.UpsertMITMRewrite(ctx, rule); err != nil {
+		return fmt.Errorf("upsert mitm rewrite: %w", err)
+	}
+	return nil
+}
+
+// RemoveMITMRewrite 校验 ID 非空后从运行中 Core 热卸载指定 HTTP 重写规则。
+func (s *Service) RemoveMITMRewrite(ctx context.Context, req ipc.MITMRemoveRewriteRequest) error {
+	if strings.TrimSpace(req.ID) == "" {
+		return fmt.Errorf("%w: rewrite id is required", ipc.ErrInvalidRequest)
+	}
+	if err := s.ctrl.RemoveMITMRewrite(ctx, req.ID); err != nil {
+		return fmt.Errorf("remove mitm rewrite: %w", err)
 	}
 	return nil
 }

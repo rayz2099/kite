@@ -1,6 +1,8 @@
 import {
   KiteService,
   type ActivitySnapshot,
+  type AgentConfig,
+  type AgentStatus,
   type AppState,
   type CaptureFilter,
   type CaptureGroups,
@@ -20,16 +22,19 @@ import {
   type OnboardingInfo,
   type PolicyGroup,
   type Presets,
+  type RewriteRule,
   type RouteMatchResult,
   type RuleConfig,
   type RuleSetState,
   type RuleSetSyncSummary,
   type Scope,
   type Settings,
+  type SkillTarget,
   type SubscriptionItem,
   type SyncItemResult,
   type SyncResult,
   type TrafficBucket,
+  type UpdateAgentConfigRequest,
   type UpdateInfo,
   type UpdateSettingsRequest,
 } from "../mygo";
@@ -57,6 +62,8 @@ export type SubscriptionFormat =
 
 export type {
   ActivitySnapshot,
+  AgentConfig,
+  AgentStatus,
   AppState,
   CaptureFilter,
   CaptureGroups,
@@ -75,6 +82,7 @@ export type {
   OnboardingInfo,
   PolicyGroup,
   Presets,
+  RewriteRule,
   RouteMatchResult,
   RuleConfig,
   RuleSetConfig,
@@ -82,10 +90,12 @@ export type {
   RuleSetSyncSummary,
   Scope,
   Settings,
+  SkillTarget,
   SubscriptionItem,
   SyncItemResult,
   SyncResult,
   TrafficBucket,
+  UpdateAgentConfigRequest,
   UpdateInfo,
   UpdateSettingsRequest,
 };
@@ -220,6 +230,11 @@ export async function updateSubscription(
 /** 打开原生文件选择器并返回本地订阅或配置文件路径，取消时返回空字符串。 */
 export async function pickSubscriptionFile(): Promise<string> {
   return KiteService.pickSubscriptionFile();
+}
+
+/** 获取本机可用的非回环局域网 IPv4 地址列表。 */
+export async function getLANIPs(): Promise<string[]> {
+  return KiteService.getLANIPs();
 }
 
 /** 更新指定订阅源的自定义节点排除正则。 */
@@ -431,4 +446,70 @@ export async function exportMITMCURL(id: string): Promise<string> {
 /** 按当前筛选条件将抓包记录导出为 HAR 1.2 JSON 文本。 */
 export async function exportMITMHAR(filter: CaptureFilter): Promise<string> {
   return KiteService.exportMITMHAR(filter);
+}
+
+/** 弹出系统原生保存对话框（默认填充文件名）并将 HAR 文件写入所选目录，取消时返回空字符串。 */
+export async function saveMITMHAR(filter: CaptureFilter): Promise<string> {
+  return KiteService.saveMITMHAR(filter);
+}
+
+/** 批量解析抓包进程对应的系统原生应用图标（返回 processName -> PNG Data URL）。 */
+export async function getMITMProcessIcons(
+  targets: Record<string, string>,
+): Promise<Record<string, string>> {
+  return KiteService.getMITMProcessIcons(targets);
+}
+
+/** 新增并持久化一条 HTTP 重写规则，Core 运行中时热同步生效。 */
+export async function addMITMRewrite(rule: RewriteRule): Promise<MITMStatus> {
+  return KiteService.addMITMRewrite(rule);
+}
+
+/** 更新现有 HTTP 重写规则，Core 运行中时同步热更新或卸载。 */
+export async function updateMITMRewrite(rule: RewriteRule): Promise<MITMStatus> {
+  return KiteService.updateMITMRewrite(rule);
+}
+
+/** 按 ID 移除 HTTP 重写规则。 */
+export async function removeMITMRewrite(id: string): Promise<MITMStatus> {
+  return KiteService.removeMITMRewrite(id);
+}
+
+/** 切换指定 HTTP 重写规则的启用态并热同步至 Core。 */
+export async function toggleMITMRewrite(
+  id: string,
+  enabled: boolean,
+): Promise<MITMStatus> {
+  return KiteService.toggleMITMRewrite(id, enabled);
+}
+
+/** 读取本地 Agent 接入状态（HTTP MCP 监听态、Token、安全策略与外部客户端 Skill 状态）。 */
+export async function getAgentStatus(): Promise<AgentStatus> {
+  return KiteService.getAgentStatus();
+}
+
+/** 更新本地 Agent MCP 配置与安全策略（支持热启停 HTTP MCP 服务）。 */
+export async function updateAgentConfig(
+  req: UpdateAgentConfigRequest,
+): Promise<AgentStatus> {
+  return KiteService.updateAgentConfig(req);
+}
+
+/** 轮换本地 HTTP MCP 使用的 Bearer Token 并立即生效。 */
+export async function rotateAgentToken(): Promise<AgentStatus> {
+  return KiteService.rotateAgentToken();
+}
+
+/** 将内置 Kite Skill（含桌面端及 Pinky 联动抓包指南）安装或更新到目标外部 Agent。 */
+export async function installAgentSkill(
+  targetId: string,
+): Promise<AgentStatus> {
+  return KiteService.installAgentSkill(targetId);
+}
+
+/** 从指定外部 Agent 目录卸载 Kite Skill。 */
+export async function uninstallAgentSkill(
+  targetId: string,
+): Promise<AgentStatus> {
+  return KiteService.uninstallAgentSkill(targetId);
 }

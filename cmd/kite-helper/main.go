@@ -15,7 +15,7 @@ import (
 	"github.com/rayz2099/kite/internal/mitm"
 )
 
-var defaultHelperVersion = "0.0.9-alpha.2"
+var defaultHelperVersion = "0.0.9-alpha.3"
 
 // coreAdapter 将 core.Manager 适配为 helper.CoreController，使 helper 与 sing-box 构建标签完全隔离。
 type coreAdapter struct {
@@ -202,6 +202,14 @@ func (a *coreAdapter) MITMExportEntries(_ context.Context, filter mitm.CaptureFi
 	return a.mgr.MITMExportEntries(filter), nil
 }
 
+func (a *coreAdapter) UpsertMITMRewrite(_ context.Context, rule mitm.RewriteRule) error {
+	return mapCoreError(a.mgr.UpsertMITMRewrite(rule))
+}
+
+func (a *coreAdapter) RemoveMITMRewrite(_ context.Context, id string) error {
+	return mapCoreError(a.mgr.RemoveMITMRewrite(id))
+}
+
 func mapCoreConnections(in []core.ConnectionSummary) []ipc.ConnectionSummary {
 	out := make([]ipc.ConnectionSummary, 0, len(in))
 	for _, c := range in {
@@ -244,10 +252,12 @@ func mapCoreError(err error) error {
 		return fmt.Errorf("%w: %w", ipc.ErrNotRunning, err)
 	case errors.Is(err, core.ErrAlreadyRunning),
 		errors.Is(err, core.ErrMITMUnavailable),
-		errors.Is(err, mitm.ErrScopeExists):
+		errors.Is(err, mitm.ErrScopeExists),
+		errors.Is(err, mitm.ErrRewriteExists):
 		return fmt.Errorf("%w: %w", ipc.ErrConflict, err)
 	case errors.Is(err, mitm.ErrCaptureNotFound),
-		errors.Is(err, mitm.ErrScopeNotFound):
+		errors.Is(err, mitm.ErrScopeNotFound),
+		errors.Is(err, mitm.ErrRewriteNotFound):
 		return fmt.Errorf("%w: %w", ipc.ErrNotFound, err)
 	case errors.Is(err, core.ErrInvalidMode),
 		errors.Is(err, core.ErrInvalidTarget),

@@ -24,6 +24,8 @@ const (
 	PathMITMCaptureDetail = "/v1/mitm/captures/detail"
 	// PathMITMExport 为按筛选条件导出完整抓包条目的端点。
 	PathMITMExport = "/v1/mitm/captures/export"
+	// PathMITMRewrites 为热增改删 HTTP 重写规则的端点。
+	PathMITMRewrites = "/v1/mitm/rewrites"
 )
 
 // MITMStatusResponse 描述运行中 Core MITM 引擎的当前状态与缓冲计数。
@@ -46,6 +48,11 @@ type MITMRemoveScopeRequest struct {
 
 // MITMCaptureDetailRequest 指定待查看详情的抓包条目 ID。
 type MITMCaptureDetailRequest struct {
+	ID string `json:"id"`
+}
+
+// MITMRemoveRewriteRequest 指定待卸载的 HTTP 重写规则 ID。
+type MITMRemoveRewriteRequest struct {
 	ID string `json:"id"`
 }
 
@@ -86,6 +93,22 @@ func (c *Client) AddMITMScope(ctx context.Context, scope mitm.Scope) error {
 func (c *Client) RemoveMITMScope(ctx context.Context, req MITMRemoveScopeRequest) error {
 	if err := c.doJSON(ctx, http.MethodDelete, PathMITMScopes, req, nil); err != nil {
 		return fmt.Errorf("ipc remove mitm scope: %w", err)
+	}
+	return nil
+}
+
+// UpsertMITMRewrite 请求 Helper 向运行中 Core 热安装或更新一条 HTTP 重写规则。
+func (c *Client) UpsertMITMRewrite(ctx context.Context, rule mitm.RewriteRule) error {
+	if err := c.doJSON(ctx, http.MethodPost, PathMITMRewrites, rule, nil); err != nil {
+		return fmt.Errorf("ipc upsert mitm rewrite: %w", err)
+	}
+	return nil
+}
+
+// RemoveMITMRewrite 请求 Helper 从运行中 Core 热卸载指定 ID 的 HTTP 重写规则。
+func (c *Client) RemoveMITMRewrite(ctx context.Context, req MITMRemoveRewriteRequest) error {
+	if err := c.doJSON(ctx, http.MethodDelete, PathMITMRewrites, req, nil); err != nil {
+		return fmt.Errorf("ipc remove mitm rewrite: %w", err)
 	}
 	return nil
 }
@@ -135,6 +158,8 @@ func (s *Server) registerMITMRoutes() {
 	s.mux.HandleFunc("DELETE "+PathMITMCaptures, s.handleClearMITMCaptures)
 	s.mux.HandleFunc("POST "+PathMITMCaptureDetail, s.handleMITMCaptureDetail)
 	s.mux.HandleFunc("POST "+PathMITMExport, s.handleMITMExportEntries)
+	s.mux.HandleFunc("POST "+PathMITMRewrites, s.handleUpsertMITMRewrite)
+	s.mux.HandleFunc("DELETE "+PathMITMRewrites, s.handleRemoveMITMRewrite)
 }
 
 func (s *Server) handleMITMStatus(w http.ResponseWriter, r *http.Request) {
@@ -276,4 +301,36 @@ func (s *Server) handleMITMExportEntries(w http.ResponseWriter, r *http.Request)
 		entries = []mitm.Entry{}
 	}
 	s.writeJSON(w, http.StatusOK, entries)
+}
+
+func (s *Server) handleUpsertMITMRewrite(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var rule mitm.RewriteRule
+	if err := decodeJSON(w, r, &rule); err != nil {
+		s.writeError(ctx, w, err)
+		return
+	}
+	if err := s.handler.UpsertMITMRewrite(ctx, rule); err != nil {
+		s.writeError(ctx, w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRemoveMITMRewrite(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req MITMRemoveRewriteRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		s.writeError(ctx, w, err)
+		return
+	}
+	if strings.TrimSpace(req.ID) == "" {
+		s.writeError(ctx, w, fmt.Errorf("%w: rewrite id is required", ErrInvalidRequest))
+		return
+	}
+	if err := s.handler.RemoveMITMRewrite(ctx, req); err != nil {
+		s.writeError(ctx, w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

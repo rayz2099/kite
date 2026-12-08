@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rayz2099/kite/internal/logging"
+	"github.com/rayz2099/kite/internal/mitm"
 	"github.com/rayz2099/kite/internal/profile"
 )
 
@@ -26,6 +27,7 @@ type DesktopRuntime interface {
 	SetThemeSource(theme string)
 	OpenDir(ctx context.Context, dir string) error
 	PickSubscriptionFile(ctx context.Context) (string, error)
+	SaveFile(ctx context.Context, title, defaultName, filterName string, extensions []string) (string, error)
 	Quit()
 }
 
@@ -52,7 +54,16 @@ func (noopDesktopRuntime) PickSubscriptionFile(_ context.Context) (string, error
 	return "", ErrUnsupportedOS
 }
 
+func (noopDesktopRuntime) SaveFile(_ context.Context, _, _, _ string, _ []string) (string, error) {
+	return "", ErrUnsupportedOS
+}
+
 func (noopDesktopRuntime) Quit() {}
+
+// GetLANIPs 返回本机可用的非回环局域网 IPv4 地址列表，便于前端在允许局域网时展示并复制代理地址。
+func (s *KiteService) GetLANIPs(_ context.Context) []string {
+	return mitm.DetectLANIPs()
+}
 
 // GetSettings 读取客户端全部持久化设置、系统登录项状态与日志路径信息。
 func (s *KiteService) GetSettings(_ context.Context) (Settings, error) {
@@ -69,9 +80,10 @@ func (s *KiteService) GetSettings(_ context.Context) (Settings, error) {
 		ShowTraySpeed:      st.ShowTraySpeedEnabled(),
 		TUNEnabled:         st.TUNEnabled,
 		SystemProxyEnabled: st.SystemProxyEnabled,
-		AllowLAN:           st.AllowLAN,
-		MixedPort:          st.MixedPort,
-		Mode:               st.Mode,
+		AllowLAN:            st.AllowLAN,
+		MixedPort:           st.MixedPort,
+		LANIPs:              mitm.DetectLANIPs(),
+		Mode:                st.Mode,
 		LogLevel:           st.LogLevel,
 		LogDir:              s.logDir,
 		HelperLogPath:       s.helperLogPath,

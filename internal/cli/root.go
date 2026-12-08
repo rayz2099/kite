@@ -136,6 +136,8 @@ func NewRootCmd(opts Options) (*cobra.Command, func()) {
 		newDNSCmd(rt),
 		newRuleSetCmd(rt),
 		newMITMCmd(rt),
+		newMCPCmd(rt),
+		newSkillCmd(rt),
 		newActivityCmd(rt),
 		newLogsCmd(rt),
 		newSettingsCmd(rt),

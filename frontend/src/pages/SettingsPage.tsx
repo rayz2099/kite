@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Download,
   FileCode2,
   FolderOpen,
@@ -37,6 +38,8 @@ import type {
   UpdateInfo,
   UpdateSettingsRequest,
 } from "../api/kite";
+import { getLANIPs } from "../api/kite";
+import { AgentSettingsSection } from "../components/AgentSettingsSection";
 import { GlassSwitch } from "../components/GlassSwitch";
 import { KiteLogo } from "../components/KiteLogo";
 import { useI18n, type LocalePref, type MessageKey } from "../i18n";
@@ -105,11 +108,43 @@ export function SettingsPage({
   const [logLines, setLogLines] = useState<string[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [helperHighlighted, setHelperHighlighted] = useState(false);
+  const [lanIps, setLanIps] = useState<string[]>(settings.lanIps ?? []);
+  const [copiedLanAddr, setCopiedLanAddr] = useState(false);
   const helperRowRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setPortDraft(String(settings.mixedPort || 1088));
   }, [settings.mixedPort]);
+
+  useEffect(() => {
+    if (settings.lanIps && settings.lanIps.length > 0) {
+      setLanIps(settings.lanIps);
+    }
+  }, [settings.lanIps]);
+
+  useEffect(() => {
+    if (!settings.allowLan) {
+      return;
+    }
+    let active = true;
+    void getLANIPs()
+      .then((ips) => {
+        if (active && ips.length > 0) {
+          setLanIps(ips);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [settings.allowLan]);
+
+  function handleCopyLanAddr(addr: string) {
+    void navigator.clipboard.writeText(addr).then(() => {
+      setCopiedLanAddr(true);
+      setTimeout(() => setCopiedLanAddr(false), 1500);
+    });
+  }
 
   /** 收到引导信号后平滑滚动到后台服务行并施加 2 秒高亮，便于用户直接点击安装。 */
   useEffect(() => {
@@ -290,12 +325,40 @@ export function SettingsPage({
               <Wifi className="h-4 w-4 text-[var(--text-secondary)]" />
               <span>{t("settings.allowLan")}</span>
             </div>
-            <GlassSwitch
-              checked={settings.allowLan}
-              disabled={isSettingsBusy}
-              label={t("settings.allowLan")}
-              onChange={(next) => void onUpdateSettings({ allowLan: next })}
-            />
+            <div className="flex items-center gap-2.5">
+              {settings.allowLan && lanIps[0] && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyLanAddr(
+                      `${lanIps[0]}:${settings.mixedPort || 1088}`,
+                    )
+                  }
+                  title={
+                    lanIps.length > 1
+                      ? lanIps
+                          .map((ip) => `${ip}:${settings.mixedPort || 1088}`)
+                          .join(" / ")
+                      : t("settings.copyLanAddr")
+                  }
+                  aria-label={t("settings.copyLanAddr")}
+                  className="glass-pill tactile inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                >
+                  <span>{`${lanIps[0]}:${settings.mixedPort || 1088}`}</span>
+                  {copiedLanAddr ? (
+                    <Check className="h-3 w-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+              <GlassSwitch
+                checked={settings.allowLan}
+                disabled={isSettingsBusy}
+                label={t("settings.allowLan")}
+                onChange={(next) => void onUpdateSettings({ allowLan: next })}
+              />
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3">
@@ -719,6 +782,9 @@ export function SettingsPage({
           </div>
         </div>
       </section>
+
+      {/* 5. Agent 接入（MCP & Skill） */}
+      <AgentSettingsSection />
     </div>
   );
 }

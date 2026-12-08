@@ -1,37 +1,38 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
+  Check,
+  CheckSquare,
   Download,
-  Globe,
+  ListChecks,
+  PanelLeft,
   Pause,
   Play,
   Search,
   ShieldAlert,
   ShieldCheck,
-  Smartphone,
-  Terminal,
+  Square,
   Trash2,
+  X,
 } from "lucide-react";
 import type {
   CaptureFilter,
   CaptureListResult,
   CoreStatus,
   Entry,
-  GroupCount,
   MITMStatus,
 } from "../api/kite";
 import {
   clearMITMCaptures,
   exportMITMCURL,
-  exportMITMHAR,
   getMITMCaptureDetail,
   getMITMStatus,
   listMITMCaptures,
+  saveMITMHAR,
   setMITMEnabled,
   setMITMPaused,
 } from "../api/kite";
 import type { NavTab } from "../components/AppShell";
+import { CaptureFilterSidebar } from "../components/CaptureFilterSidebar";
 import { CaptureInspector } from "../components/CaptureInspector";
 import { GlassSwitch } from "../components/GlassSwitch";
 import { useI18n } from "../i18n";
@@ -83,11 +84,18 @@ export function CapturePage({
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [busyToggle, setBusyToggle] = useState(false);
-  const [openSections, setOpenSections] = useState({
-    processes: true,
-    devices: true,
-    domains: true,
-  });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [exportSaved, setExportSaved] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+
+  const activeChip = filter.process || filter.domain || filter.clientIp;
+  const allVisibleSelected =
+    list.items.length > 0 &&
+    list.items.every((item) => selectedIds.has(item.id));
+  const rowGridCols = selectMode
+    ? "grid-cols-[30px_48px_54px_minmax(0,1fr)_110px_54px_58px_68px]"
+    : "grid-cols-[48px_54px_minmax(0,1fr)_110px_54px_58px_68px]";
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -188,25 +196,65 @@ export function CapturePage({
       await clearMITMCaptures();
       setSelectedId(null);
       setSelectedEntry(null);
+      setSelectedIds(new Set());
+      setSelectMode(false);
       await refreshCaptures();
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
     }
   }
 
+  function handleToggleSelectMode() {
+    setSelectMode((prev) => {
+      if (prev) {
+        setSelectedIds(new Set());
+      }
+      return !prev;
+    });
+  }
+
+  function handleToggleRowSelection(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function handleToggleSelectAll() {
+    if (allVisibleSelected) {
+      setSelectedIds(new Set());
+      return;
+    }
+    setSelectedIds(new Set(list.items.map((item) => item.id)));
+  }
+
   async function handleExportHAR() {
+    if (selectMode && selectedIds.size === 0) {
+      return;
+    }
     try {
-      const harText = await exportMITMHAR({
-        ...filter,
-        search: searchInput.trim() || undefined,
-      });
-      const blob = new Blob([harText], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `kite-capture-${Date.now()}.har`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const savedPath = await saveMITMHAR(
+        selectMode
+          ? { ids: Array.from(selectedIds) }
+          : {
+              ...filter,
+              search: searchInput.trim() || undefined,
+            },
+      );
+      if (!savedPath) {
+        return;
+      }
+      setExportSaved(true);
+      setTimeout(() => setExportSaved(false), 1800);
+      if (selectMode) {
+        setSelectMode(false);
+        setSelectedIds(new Set());
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
     }
@@ -226,18 +274,33 @@ export function CapturePage({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 px-6 pb-5 pt-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5">
       {/* 顶部控制栏 */}
-      <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
+      <div className="glass-card flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            title={t("capture.treeProcesses")}
+            aria-label={t("capture.treeProcesses")}
+            aria-pressed={sidebarOpen}
+            onClick={() => setSidebarOpen((v) => !v)}
+            className={`glass-pill inline-flex h-7 w-7 items-center justify-center rounded-xl transition-colors ${
+              sidebarOpen || activeChip
+                ? "text-sky-500"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <PanelLeft className="h-3.5 w-3.5" />
+          </button>
+
+          <div className="flex items-center gap-1.5">
             <GlassSwitch
               checked={Boolean(status?.enabled)}
               disabled={busyToggle}
               label={t("capture.decrypt")}
               onChange={(next) => void handleToggleEnabled(next)}
             />
-            <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
+            <span className="text-[12px] font-medium text-[var(--text-primary)]">
               {t("capture.decrypt")}
             </span>
           </div>
@@ -245,53 +308,118 @@ export function CapturePage({
           <button
             type="button"
             disabled={!core.running || busyToggle}
+            title={status?.paused ? t("capture.resume") : t("capture.pause")}
+            aria-label={status?.paused ? t("capture.resume") : t("capture.pause")}
             onClick={() => void handleTogglePaused()}
-            className="glass-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"
+            className="glass-pill inline-flex h-7 w-7 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"
           >
             {status?.paused ? (
               <Play className="h-3.5 w-3.5 text-emerald-500" />
             ) : (
               <Pause className="h-3.5 w-3.5" />
             )}
-            <span>
-              {status?.paused ? t("capture.resume") : t("capture.pause")}
-            </span>
           </button>
 
           <button
             type="button"
             disabled={!core.running}
+            title={t("capture.clear")}
+            aria-label={t("capture.clear")}
             onClick={() => void handleClear()}
-            className="glass-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"
+            className="glass-pill inline-flex h-7 w-7 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>{t("capture.clear")}</span>
           </button>
 
           <button
             type="button"
-            disabled={!core.running}
+            disabled={!core.running || (selectMode && selectedIds.size === 0)}
+            title={
+              exportSaved
+                ? t("capture.exportSaved")
+                : selectMode
+                  ? t("capture.exportSelectedHar")
+                  : t("capture.exportHar")
+            }
+            aria-label={
+              selectMode ? t("capture.exportSelectedHar") : t("capture.exportHar")
+            }
             onClick={() => void handleExportHAR()}
-            className="glass-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"
+            className={`glass-pill inline-flex h-7 items-center justify-center gap-1 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 ${
+              selectMode && selectedIds.size > 0 ? "px-2" : "w-7"
+            }`}
           >
-            <Download className="h-3.5 w-3.5" />
-            <span>{t("capture.exportHar")}</span>
+            {exportSaved ? (
+              <Check className="h-3.5 w-3.5 text-emerald-500" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            {selectMode && selectedIds.size > 0 && (
+              <span className="font-mono text-[11px] font-semibold text-sky-600 dark:text-sky-300">
+                {selectedIds.size}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
+            disabled={!core.running || list.items.length === 0}
+            title={t("capture.selectMode")}
+            aria-label={t("capture.selectMode")}
+            aria-pressed={selectMode}
+            onClick={handleToggleSelectMode}
+            className={`glass-pill inline-flex h-7 w-7 items-center justify-center rounded-xl transition-colors disabled:opacity-45 ${
+              selectMode
+                ? "text-sky-500"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+          </button>
+
+          {selectMode && (
+            <button
+              type="button"
+              disabled={list.items.length === 0}
+              onClick={handleToggleSelectAll}
+              className="glass-pill inline-flex h-7 items-center gap-1.5 rounded-xl px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--glass-subtle-hover)] disabled:opacity-45"
+            >
+              <span>
+                {allVisibleSelected
+                  ? t("capture.deselectAll")
+                  : t("capture.selectAll")}
+              </span>
+              <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                {selectedIds.size}/{list.items.length}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            title={t("capture.configureDecrypt")}
             onClick={() => onNavigate("decrypt")}
-            className="glass-pill inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] text-[var(--text-primary)] hover:bg-[var(--glass-subtle-hover)]"
+            className="glass-pill inline-flex h-7 items-center gap-1 rounded-xl px-2 text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--glass-subtle-hover)]"
           >
             {status?.caTrusted ? (
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
             ) : (
               <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
             )}
-            <span>
-              {t("capture.configureDecrypt")} · {status?.scopes.length ?? 0}
-            </span>
+            <span className="font-mono text-[11px]">{status?.scopes.length ?? 0}</span>
           </button>
+
+          {activeChip && (
+            <button
+              type="button"
+              title={activeChip}
+              onClick={clearTreeSelection}
+              className="inline-flex h-7 max-w-[160px] items-center gap-1 rounded-xl bg-sky-500/15 px-2 font-mono text-[11px] text-sky-600 hover:bg-sky-500/25 dark:text-sky-300"
+            >
+              <span className="truncate">{activeChip}</span>
+              <X className="h-3 w-3 shrink-0" />
+            </button>
+          )}
         </div>
 
         <div className="relative min-w-[210px]">
@@ -312,81 +440,21 @@ export function CapturePage({
         </div>
       )}
 
-      {/* 主三栏区域 */}
-      <div className="glass-card grid min-h-0 flex-1 grid-cols-[200px_1.05fr_1fr] overflow-hidden rounded-2xl">
-        {/* 左栏：进程 / 移动设备 IP / 域名分组树 */}
-        <aside className="min-h-0 overflow-y-auto border-r border-[var(--glass-divider)] p-2.5 text-[12px]">
-          <button
-            type="button"
-            onClick={clearTreeSelection}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-medium ${
-              !filter.process && !filter.clientIp && !filter.domain
-                ? "glass-pill text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)]"
-            }`}
-          >
-            <span>{t("capture.treeAll")}</span>
-            <span className="font-mono text-[11px] text-[var(--text-muted)]">
-              {list.total}
-            </span>
-          </button>
-
-          <TreeGroup
-            title={t("capture.treeProcesses")}
-            icon={<Terminal className="h-3.5 w-3.5 text-sky-500" />}
-            open={openSections.processes}
-            onToggle={() =>
-              setOpenSections((s) => ({ ...s, processes: !s.processes }))
-            }
-            items={list.groups.processes}
-            activeName={filter.process}
-            onSelect={(name) =>
-              setFilter((prev) => ({
-                limit: prev.limit,
-                process: prev.process === name ? undefined : name,
-              }))
-            }
+      {/* Proxyman 风格工作台：可折叠左侧栏（下拉切换进程/域名/IP） + 右上列表 + 右下明文详情抽屉 */}
+      <div className="glass-card flex min-h-0 flex-1 overflow-hidden rounded-2xl">
+        {sidebarOpen && (
+          <CaptureFilterSidebar
+            total={list.total}
+            groups={list.groups}
+            filter={filter}
+            onSelectFilter={setFilter}
           />
+        )}
 
-          <TreeGroup
-            title={t("capture.treeDevices")}
-            icon={<Smartphone className="h-3.5 w-3.5 text-emerald-500" />}
-            open={openSections.devices}
-            onToggle={() =>
-              setOpenSections((s) => ({ ...s, devices: !s.devices }))
-            }
-            items={list.groups.devices}
-            activeName={filter.clientIp}
-            onSelect={(name) =>
-              setFilter((prev) => ({
-                limit: prev.limit,
-                clientIp: prev.clientIp === name ? undefined : name,
-              }))
-            }
-          />
-
-          <TreeGroup
-            title={t("capture.treeDomains")}
-            icon={<Globe className="h-3.5 w-3.5 text-violet-500" />}
-            open={openSections.domains}
-            onToggle={() =>
-              setOpenSections((s) => ({ ...s, domains: !s.domains }))
-            }
-            items={list.groups.domains}
-            activeName={filter.domain}
-            onSelect={(name) =>
-              setFilter((prev) => ({
-                limit: prev.limit,
-                domain: prev.domain === name ? undefined : name,
-              }))
-            }
-          />
-        </aside>
-
-        {/* 中栏：紧凑抓包请求列表 */}
-        <div className="min-h-0 overflow-y-auto border-r border-[var(--glass-divider)]">
+        {/* 右侧主区：固定表头 + 独立垂直滚动列表 + 底部明文检查器 */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {list.items.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center p-6 text-center">
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6 text-center">
               <div className="text-[13px] font-medium text-[var(--text-secondary)]">
                 {t("capture.emptyList")}
               </div>
@@ -395,51 +463,76 @@ export function CapturePage({
               </p>
             </div>
           ) : (
-            <table className="w-full table-fixed border-collapse text-left text-[11.5px]">
-              <thead className="sticky top-0 z-10 bg-[var(--glass-card)] text-[10.5px] text-[var(--text-muted)] backdrop-blur-md">
-                <tr className="border-b border-[var(--glass-divider)]">
-                  <th className="w-[62px] px-2.5 py-2 font-medium">
-                    {t("capture.colTime")}
-                  </th>
-                  <th className="w-[46px] px-1.5 py-2 font-medium">
-                    {t("capture.colStatus")}
-                  </th>
-                  <th className="w-[54px] px-1.5 py-2 font-medium">
-                    {t("capture.colMethod")}
-                  </th>
-                  <th className="px-2 py-2 font-medium">
-                    {t("capture.colUrl")}
-                  </th>
-                  <th className="w-[82px] px-1.5 py-2 font-medium">
-                    {t("capture.colSource")}
-                  </th>
-                  <th className="w-[56px] px-1.5 py-2 text-right font-medium">
-                    {t("capture.colSize")}
-                  </th>
-                  <th className="w-[56px] px-2.5 py-2 text-right font-medium">
-                    {t("capture.colDuration")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--glass-divider)]">
+            <div className="flex min-h-0 flex-1 flex-col">
+              {/* 固定表头：不参与滚动，避免垂直滚动条贯穿表头或被毛玻璃圆角裁切 */}
+              <div
+                className={`grid shrink-0 items-center border-b border-[var(--glass-divider)] bg-[var(--glass-card)] pr-[10px] text-[10.5px] font-medium text-[var(--text-muted)] ${rowGridCols}`}
+              >
+                {selectMode && (
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAll}
+                    title={
+                      allVisibleSelected
+                        ? t("capture.deselectAll")
+                        : t("capture.selectAll")
+                    }
+                    aria-label={
+                      allVisibleSelected
+                        ? t("capture.deselectAll")
+                        : t("capture.selectAll")
+                    }
+                    className="flex items-center justify-center py-2 pl-2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    {allVisibleSelected ? (
+                      <CheckSquare className="h-3.5 w-3.5 text-sky-500" />
+                    ) : (
+                      <Square className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
+                <div className="truncate px-2.5 py-2">{t("capture.colStatus")}</div>
+                <div className="truncate px-1.5 py-2">{t("capture.colMethod")}</div>
+                <div className="truncate px-2 py-2">{t("capture.colUrl")}</div>
+                <div className="truncate px-1.5 py-2">{t("capture.colSource")}</div>
+                <div className="truncate px-1.5 py-2 text-right">{t("capture.colSize")}</div>
+                <div className="truncate px-1.5 py-2 text-right">{t("capture.colDuration")}</div>
+                <div className="truncate px-2.5 py-2 text-right">{t("capture.colTime")}</div>
+              </div>
+
+              {/* 独立垂直滚动数据区 */}
+              <div className="min-h-0 flex-1 divide-y divide-[var(--glass-divider)] overflow-x-hidden overflow-y-scroll text-[11.5px]">
                 {list.items.map((item) => {
                   const selected = item.id === selectedId;
+                  const checked = selectedIds.has(item.id);
                   const source = item.processName || item.clientIp || "-";
                   return (
-                    <tr
+                    <div
                       key={item.id}
-                      onClick={() => setSelectedId(item.id)}
-                      className={`cursor-pointer transition-colors ${
-                        selected
-                          ? "bg-sky-500/14 text-[var(--text-primary)]"
-                          : "hover:bg-[var(--glass-subtle)]"
+                      onClick={() =>
+                        selectMode
+                          ? handleToggleRowSelection(item.id)
+                          : setSelectedId(item.id)
+                      }
+                      className={`grid cursor-pointer items-center transition-colors ${rowGridCols} ${
+                        selectMode && checked
+                          ? "bg-sky-500/12 text-[var(--text-primary)]"
+                          : !selectMode && selected
+                            ? "bg-sky-500/14 text-[var(--text-primary)]"
+                            : "hover:bg-[var(--glass-subtle)]"
                       }`}
                     >
-                      <td className="px-2.5 py-1.5 font-mono text-[var(--text-muted)]">
-                        {formatTimeShort(item.timestamp)}
-                      </td>
-                      <td
-                        className={`px-1.5 py-1.5 font-mono font-semibold ${
+                      {selectMode && (
+                        <div className="flex items-center justify-center py-1.5 pl-2">
+                          {checked ? (
+                            <CheckSquare className="h-3.5 w-3.5 text-sky-500" />
+                          ) : (
+                            <Square className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                          )}
+                        </div>
+                      )}
+                      <div
+                        className={`truncate whitespace-nowrap px-2.5 py-1.5 font-mono font-semibold ${
                           item.status >= 400
                             ? "text-rose-500"
                             : item.status >= 300
@@ -448,102 +541,54 @@ export function CapturePage({
                         }`}
                       >
                         {item.status || "..."}
-                      </td>
-                      <td className="px-1.5 py-1.5 font-mono font-medium text-sky-600 dark:text-sky-300">
+                      </div>
+                      <div className="truncate whitespace-nowrap px-1.5 py-1.5 font-mono font-medium text-sky-600 dark:text-sky-300">
                         {item.method}
-                      </td>
-                      <td className="truncate px-2 py-1.5 font-mono text-[var(--text-primary)]">
+                      </div>
+                      <div
+                        title={`${item.host}${item.path}`}
+                        className="truncate px-2 py-1.5 font-mono text-[var(--text-primary)]"
+                      >
                         {item.host}
                         {item.path}
-                      </td>
-                      <td className="truncate px-1.5 py-1.5 text-[var(--text-secondary)]">
+                      </div>
+                      <div
+                        title={source}
+                        className="truncate px-1.5 py-1.5 text-[var(--text-secondary)]"
+                      >
                         {source}
-                      </td>
-                      <td className="px-1.5 py-1.5 text-right font-mono text-[var(--text-muted)]">
+                      </div>
+                      <div className="whitespace-nowrap px-1.5 py-1.5 text-right font-mono text-[var(--text-muted)]">
                         {formatCompactSize(
                           item.requestBodySize,
                           item.responseBodySize,
                         )}
-                      </td>
-                      <td className="px-2.5 py-1.5 text-right font-mono text-[var(--text-muted)]">
+                      </div>
+                      <div className="whitespace-nowrap px-1.5 py-1.5 text-right font-mono text-[var(--text-muted)]">
                         {item.durationMs}ms
-                      </td>
-                    </tr>
+                      </div>
+                      <div className="whitespace-nowrap px-2.5 py-1.5 text-right font-mono text-[var(--text-muted)]">
+                        {formatTimeShort(item.timestamp)}
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            </div>
+          )}
+
+          {selectedId && (
+            <div className="h-[48%] min-h-[220px] shrink-0 border-t border-[var(--glass-divider)]">
+              <CaptureInspector
+                entry={selectedEntry}
+                loading={loadingDetail}
+                onCopyCurl={handleCopyCurl}
+                onClose={() => setSelectedId(null)}
+              />
+            </div>
           )}
         </div>
-
-        {/* 右栏：明文检查器 */}
-        <div className="min-h-0">
-          <CaptureInspector
-            entry={selectedEntry}
-            loading={loadingDetail}
-            onCopyCurl={handleCopyCurl}
-          />
-        </div>
       </div>
-    </div>
-  );
-}
-
-function TreeGroup({
-  title,
-  icon,
-  open,
-  onToggle,
-  items,
-  activeName,
-  onSelect,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  open: boolean;
-  onToggle: () => void;
-  items: GroupCount[];
-  activeName?: string;
-  onSelect: (name: string) => void;
-}) {
-  return (
-    <div className="mt-3">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex w-full items-center gap-1.5 px-1.5 py-1 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-      >
-        {open ? (
-          <ChevronDown className="h-3 w-3" />
-        ) : (
-          <ChevronRight className="h-3 w-3" />
-        )}
-        {icon}
-        <span>{title}</span>
-      </button>
-      {open && items.length > 0 && (
-        <div className="mt-0.5 space-y-0.5 pl-2">
-          {items.map((item) => (
-            <button
-              key={item.name}
-              type="button"
-              onClick={() => onSelect(item.name)}
-              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left ${
-                activeName === item.name
-                  ? "glass-pill text-[var(--text-primary)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)]"
-              }`}
-            >
-              <span className="truncate font-mono text-[11.5px]">
-                {item.name}
-              </span>
-              <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">
-                {item.count}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

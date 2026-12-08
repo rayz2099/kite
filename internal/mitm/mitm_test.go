@@ -192,6 +192,11 @@ func TestCaptureBufferUpsertEvictionDecompressionAndExport(t *testing.T) {
 	if len(listed.Items) != 1 || listed.Items[0].Host != "b.example" || len(listed.Groups.Domains) != 3 {
 		t.Fatalf("unexpected List output: %+v", listed)
 	}
+
+	selected := buf.AllMatching(CaptureFilter{IDs: []string{got2.ID, got3.ID}})
+	if len(selected) != 2 || selected[0].Host != "b.example" || selected[1].Host != "z.example" {
+		t.Fatalf("AllMatching(IDs) = %+v, want [b.example, z.example]", selected)
+	}
 }
 
 func TestOnboardingServerServesCertAndMobileConfig(t *testing.T) {
@@ -237,5 +242,55 @@ func TestOnboardingServerServesCertAndMobileConfig(t *testing.T) {
 	_ = mcResp.Body.Close()
 	if mcResp.StatusCode != http.StatusOK || !strings.Contains(string(mcBytes), "com.apple.security.root") {
 		t.Fatalf("unexpected mobileconfig response: status=%d", mcResp.StatusCode)
+	}
+}
+
+func TestStoreRewriteCRUDAndValidation(t *testing.T) {
+	t.Parallel()
+
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	if _, err := store.AddRewrite(RewriteRule{ID: "bad", Type: "redirect", URLRegex: "["}); err == nil {
+		t.Fatal("expected invalid regex error")
+	}
+
+	rule := RewriteRule{
+		ID:       "r1",
+		Name:     "Upgrade",
+		Enabled:  true,
+		Type:     "redirect",
+		URLRegex: `^https://old\.example/(.*)$`,
+		Target:   "https://new.example/$1",
+		Status:   302,
+	}
+	cfg, err := store.AddRewrite(rule)
+	if err != nil || len(cfg.Rewrites) != 1 {
+		t.Fatalf("AddRewrite: (%+v, %v)", cfg, err)
+	}
+
+	cfg, updated, err := store.ToggleRewrite("r1", false)
+	if err != nil || updated.Enabled || cfg.Rewrites[0].Enabled {
+		t.Fatalf("ToggleRewrite: (%+v, %+v, %v)", cfg, updated, err)
+	}
+
+	cfg, err = store.UpdateRewrite(RewriteRule{
+		ID:              "r1",
+		Name:            "Body",
+		Enabled:         true,
+		Type:            "body",
+		URLRegex:        `^https://api\.example/`,
+		BodyPattern:     "free",
+		BodyReplacement: "pro",
+	})
+	if err != nil || cfg.Rewrites[0].Type != "body" {
+		t.Fatalf("UpdateRewrite: (%+v, %v)", cfg, err)
+	}
+
+	cfg, err = store.RemoveRewrite("r1")
+	if err != nil || len(cfg.Rewrites) != 0 {
+		t.Fatalf("RemoveRewrite: (%+v, %v)", cfg, err)
 	}
 }

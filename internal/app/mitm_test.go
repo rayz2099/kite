@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +87,27 @@ func TestKiteServiceMITMLifecycleAndRollback(t *testing.T) {
 		t.Fatalf("RemoveMITMScope() = (%+v, %v)", st, err)
 	}
 
+	// HTTP Rewrite 规则增删改开关闭环。
+	st, err = svc.AddMITMRewrite(ctx, mitm.RewriteRule{
+		ID:       "rw-1",
+		Name:     "Mock API",
+		Enabled:  true,
+		Type:     "mock",
+		URLRegex: `^https://api\.example\.com/ping$`,
+		MockBody: `{"pong":true}`,
+	})
+	if err != nil || len(st.Rewrites) != 1 || st.Rewrites[0].ID != "rw-1" {
+		t.Fatalf("AddMITMRewrite() = (%+v, %v)", st, err)
+	}
+	st, err = svc.ToggleMITMRewrite(ctx, "rw-1", false)
+	if err != nil || st.Rewrites[0].Enabled {
+		t.Fatalf("ToggleMITMRewrite(false) = (%+v, %v)", st, err)
+	}
+	st, err = svc.RemoveMITMRewrite(ctx, "rw-1")
+	if err != nil || len(st.Rewrites) != 0 {
+		t.Fatalf("RemoveMITMRewrite() = (%+v, %v)", st, err)
+	}
+
 	// cURL 与 HAR 导出校验。
 	curlCmd, err := svc.ExportMITMCURL(ctx, "cap-1")
 	if err != nil || !strings.Contains(curlCmd, "https://api.example.com/v1/items") {
@@ -114,5 +137,36 @@ func TestKiteServiceMITMLifecycleAndRollback(t *testing.T) {
 	}
 	if after := svc.mitmOnboarding.Info(); after.Running {
 		t.Fatalf("expected onboarding stopped, got %+v", after)
+	}
+
+	// SaveMITMHAR 取消与正常写入测试。
+	h.desktop.mu.Lock()
+	h.desktop.saveFilePath = ""
+	h.desktop.mu.Unlock()
+	canceledPath, err := svc.SaveMITMHAR(ctx, mitm.CaptureFilter{})
+	if err != nil || canceledPath != "" {
+		t.Fatalf("SaveMITMHAR() canceled = (%q, %v), want empty", canceledPath, err)
+	}
+
+	rawTarget := filepath.Join(t.TempDir(), "my-export")
+	h.desktop.mu.Lock()
+	h.desktop.saveFilePath = rawTarget
+	h.desktop.mu.Unlock()
+	savedPath, err := svc.SaveMITMHAR(ctx, mitm.CaptureFilter{})
+	if err != nil {
+		t.Fatalf("SaveMITMHAR() write error = %v", err)
+	}
+	if savedPath != rawTarget+".har" {
+		t.Fatalf("SaveMITMHAR() path = %q, want %q", savedPath, rawTarget+".har")
+	}
+	if h.desktop.lastSaveName == "" || !strings.HasPrefix(h.desktop.lastSaveName, "kite-capture-") || !strings.HasSuffix(h.desktop.lastSaveName, ".har") {
+		t.Fatalf("unexpected default save filename %q", h.desktop.lastSaveName)
+	}
+	written, err := os.ReadFile(savedPath)
+	if err != nil {
+		t.Fatalf("ReadFile(%q) error = %v", savedPath, err)
+	}
+	if err := json.Unmarshal(written, &harDoc); err != nil || len(harDoc.Log.Entries) != 1 {
+		t.Fatalf("saved HAR invalid (%v): %s", err, string(written))
 	}
 }

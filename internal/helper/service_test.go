@@ -253,6 +253,18 @@ func (f *fakeCoreController) MITMExportEntries(_ context.Context, _ mitm.Capture
 	return nil, nil
 }
 
+func (f *fakeCoreController) UpsertMITMRewrite(_ context.Context, _ mitm.RewriteRule) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.err
+}
+
+func (f *fakeCoreController) RemoveMITMRewrite(_ context.Context, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.err
+}
+
 func tempHelperSocket(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "kite-helper-*")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -112,6 +113,35 @@ func (m *Manager) RemoveMITMScope(id string) error {
 	return nil
 }
 
+// UpsertMITMRewrite 向运行中 Core 热安装或更新一条 HTTP 重写规则。
+func (m *Manager) UpsertMITMRewrite(rule mitm.RewriteRule) error {
+	engine, err := m.mitmEngine()
+	if err != nil {
+		return err
+	}
+	// 忽略移除不存在条目时的错误，使增/改统一走幂等 upsert。
+	_ = engine.RemoveFilter(rule.ID)
+	if !rule.Enabled {
+		return nil
+	}
+	if err := engine.AddFilter(toAdapterFilter(rule)); err != nil {
+		return fmt.Errorf("add mitm rewrite: %w", err)
+	}
+	return nil
+}
+
+// RemoveMITMRewrite 从运行中 Core 热移除指定 ID 的 HTTP 重写规则。
+func (m *Manager) RemoveMITMRewrite(id string) error {
+	engine, err := m.mitmEngine()
+	if err != nil {
+		return err
+	}
+	if err := engine.RemoveFilter(id); err != nil {
+		return fmt.Errorf("remove mitm rewrite: %w", err)
+	}
+	return nil
+}
+
 // MITMCaptures 查询当前抓包环形缓冲中符合筛选条件的摘要列表及进程/设备/域名统计。
 func (m *Manager) MITMCaptures(filter mitm.CaptureFilter) mitm.CaptureListResult {
 	if m.mitmBuf == nil {
@@ -177,6 +207,39 @@ func toAdapterScope(s mitm.Scope) adapter.MITMScope {
 	}
 }
 
+func toAdapterFilter(r mitm.RewriteRule) adapter.MITMFilter {
+	var reqPatch *adapter.MITMHeaderPatch
+	if len(r.RequestSet) > 0 || len(r.RequestRemove) > 0 {
+		reqPatch = &adapter.MITMHeaderPatch{
+			Set:    maps.Clone(r.RequestSet),
+			Remove: slices.Clone(r.RequestRemove),
+		}
+	}
+	var respPatch *adapter.MITMHeaderPatch
+	if len(r.ResponseSet) > 0 || len(r.ResponseRemove) > 0 {
+		respPatch = &adapter.MITMHeaderPatch{
+			Set:    maps.Clone(r.ResponseSet),
+			Remove: slices.Clone(r.ResponseRemove),
+		}
+	}
+	return adapter.MITMFilter{
+		ID:       r.ID,
+		Type:     r.Type,
+		Priority: r.Priority,
+		When: adapter.MITMFilterWhen{
+			URLRegex: r.URLRegex,
+			Method:   slices.Clone(r.Methods),
+		},
+		Request:         reqPatch,
+		Response:        respPatch,
+		Status:          r.Status,
+		Target:          r.Target,
+		MockBody:        r.MockBody,
+		BodyPattern:     r.BodyPattern,
+		BodyReplacement: r.BodyReplacement,
+	}
+}
+
 func mapMITMEvent(ev adapter.MITMCaptureEvent) mitm.Entry {
 	return mitm.Entry{
 		SessionID:             ev.SessionID,
@@ -192,9 +255,11 @@ func mapMITMEvent(ev adapter.MITMCaptureEvent) mitm.Entry {
 		ALPN:                  ev.ALPN,
 		ClientIP:              ev.ClientIP,
 		ProcessName:           ev.ProcessName,
+		ProcessPath:           ev.ProcessPath,
 		ProcessID:             ev.ProcessID,
 		RequestHeaders:        ev.RequestHeaders,
 		ResponseHeaders:       ev.ResponseHeaders,
+		ResponseTrailers:      ev.ResponseTrailers,
 		RequestBody:           slices.Clone(ev.RequestBody),
 		ResponseBody:          slices.Clone(ev.ResponseBody),
 		RequestBodySize:       ev.RequestBodySize,

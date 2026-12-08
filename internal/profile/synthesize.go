@@ -64,11 +64,12 @@ type SynthOptions struct {
 
 // MITMSynthConfig 定义注入 sing-box 配置的 MITM 引擎参数（由 Kite 控制面统一持有 CA 与持久化状态）。
 type MITMSynthConfig struct {
-	CertificatePath string       `json:"certificate_path"`
-	KeyPath         string       `json:"key_path"`
-	Enabled         bool         `json:"enabled"`
-	MaxBodyBytes    int          `json:"max_body_bytes,omitempty"`
-	Scopes          []mitm.Scope `json:"scopes,omitempty"`
+	CertificatePath string             `json:"certificate_path"`
+	KeyPath         string             `json:"key_path"`
+	Enabled         bool               `json:"enabled"`
+	MaxBodyBytes    int                `json:"max_body_bytes,omitempty"`
+	Scopes          []mitm.Scope       `json:"scopes,omitempty"`
+	Rewrites        []mitm.RewriteRule `json:"rewrites,omitempty"`
 }
 
 // Synthesize 将订阅节点与内置平台模板合成为可直接交由 sing-box Core 校验运行的完整 JSON 配置。
@@ -635,6 +636,12 @@ func applyLocalOverrides(doc map[string]any, opts SynthOptions) {
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
+	if exp, ok := doc["experimental"].(map[string]any); ok && exp != nil {
+		if clashAPI, ok := exp["clash_api"].(map[string]any); ok && clashAPI != nil {
+			// Kite 通过 UDS/Named Pipe 与进程内 ClashServer 交互，禁用 external_controller 避免无谓监听 19090 HTTP 端口。
+			delete(clashAPI, "external_controller")
+		}
+	}
 	if mode != "" {
 		exp, ok := doc["experimental"].(map[string]any)
 		if !ok || exp == nil {
@@ -697,6 +704,52 @@ func applyMITMConfig(doc map[string]any, cfg *MITMSynthConfig) {
 		}
 		scopes = append(scopes, entry)
 	}
+	filters := make([]map[string]any, 0, len(cfg.Rewrites))
+	for _, rw := range cfg.Rewrites {
+		if !rw.Enabled {
+			continue
+		}
+		when := map[string]any{
+			"url_regex": rw.URLRegex,
+		}
+		if len(rw.Methods) > 0 {
+			when["method"] = rw.Methods
+		}
+		f := map[string]any{
+			"id":       rw.ID,
+			"type":     rw.Type,
+			"priority": rw.Priority,
+			"when":     when,
+		}
+		if rw.Status != 0 {
+			f["status"] = rw.Status
+		}
+		if rw.Target != "" {
+			f["target"] = rw.Target
+		}
+		if rw.MockBody != "" {
+			f["mock_body"] = rw.MockBody
+		}
+		if rw.BodyPattern != "" {
+			f["body_pattern"] = rw.BodyPattern
+		}
+		if rw.BodyReplacement != "" {
+			f["body_replacement"] = rw.BodyReplacement
+		}
+		if len(rw.RequestSet) > 0 || len(rw.RequestRemove) > 0 {
+			f["request"] = map[string]any{
+				"set":    rw.RequestSet,
+				"remove": rw.RequestRemove,
+			}
+		}
+		if len(rw.ResponseSet) > 0 || len(rw.ResponseRemove) > 0 {
+			f["response"] = map[string]any{
+				"set":    rw.ResponseSet,
+				"remove": rw.ResponseRemove,
+			}
+		}
+		filters = append(filters, f)
+	}
 	// 由 Kite 控制面持有 <DataDir>/mitm.json，关闭内核 sidecar 持久化以免两套状态冲突。
 	doc["mitm"] = map[string]any{
 		"certificate_path": certPath,
@@ -706,6 +759,7 @@ func applyMITMConfig(doc map[string]any, cfg *MITMSynthConfig) {
 		"enabled":          cfg.Enabled,
 		"max_body_bytes":   maxBody,
 		"scopes":           scopes,
+		"filters":          filters,
 	}
 }
 

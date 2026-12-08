@@ -195,6 +195,18 @@ func (h *stubHandler) MITMExportEntries(_ context.Context, _ mitm.CaptureFilter)
 	return h.mitmExport, h.mitmErr
 }
 
+func (h *stubHandler) UpsertMITMRewrite(_ context.Context, _ mitm.RewriteRule) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mitmErr
+}
+
+func (h *stubHandler) RemoveMITMRewrite(_ context.Context, _ ipc.MITMRemoveRewriteRequest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mitmErr
+}
+
 func tempSocketPath(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "kite-ipc-*")
@@ -738,5 +750,11 @@ func TestClientServerMITMRoundtrip(t *testing.T) {
 	}
 	if err := client.ClearMITMCaptures(ctx); err != nil {
 		t.Fatalf("ClearMITMCaptures() error = %v", err)
+	}
+	if err := client.UpsertMITMRewrite(ctx, mitm.RewriteRule{ID: "rw1", Type: "mock", URLRegex: "https://a.example/", MockBody: "ok"}); err != nil {
+		t.Fatalf("UpsertMITMRewrite() error = %v", err)
+	}
+	if err := client.RemoveMITMRewrite(ctx, ipc.MITMRemoveRewriteRequest{ID: "rw1"}); err != nil {
+		t.Fatalf("RemoveMITMRewrite() error = %v", err)
 	}
 }

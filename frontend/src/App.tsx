@@ -49,6 +49,7 @@ import { CapturePage } from "./pages/CapturePage";
 import { DecryptPage } from "./pages/DecryptPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { PoliciesPage } from "./pages/PoliciesPage";
+import { RewritePage } from "./pages/RewritePage";
 import { RulesPage } from "./pages/RulesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SourcesPage } from "./pages/SourcesPage";
@@ -709,11 +710,16 @@ export function App() {
         />
       )}
 
+      {activeTab === "rewrite" && (
+        <RewritePage core={state.core} onError={setErrorMsg} />
+      )}
+
       {activeTab === "overview" && (
         <OverviewPage
           core={state.core}
           mixedPort={settings.mixedPort || 1088}
           allowLan={settings.allowLan}
+          lanIps={settings.lanIps}
           activeSub={activeSub}
           totalNodes={totalNodes}
           busyAction={busyAction}

@@ -1,6 +1,9 @@
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
+  Check,
+  Copy,
   GitBranch,
   GitFork,
   Globe,
@@ -12,6 +15,7 @@ import {
   Square,
 } from "lucide-react";
 import type { CoreStatus, OutboundMode, SubscriptionItem } from "../api/kite";
+import { getLANIPs } from "../api/kite";
 import type { NavTab } from "../components/AppShell";
 import { GlassSwitch } from "../components/GlassSwitch";
 import { useI18n, type MessageKey } from "../i18n";
@@ -20,6 +24,7 @@ interface OverviewPageProps {
   core: CoreStatus;
   mixedPort: number;
   allowLan: boolean;
+  lanIps?: string[];
   activeSub: SubscriptionItem | undefined;
   totalNodes: number;
   busyAction: string | null;
@@ -47,6 +52,7 @@ export function OverviewPage({
   core,
   mixedPort,
   allowLan,
+  lanIps: initialLanIps,
   activeSub,
   totalNodes,
   busyAction,
@@ -59,6 +65,32 @@ export function OverviewPage({
   onNavigate,
 }: OverviewPageProps) {
   const { t } = useI18n();
+  const [lanIps, setLanIps] = useState<string[]>(initialLanIps ?? []);
+  const [copiedAddr, setCopiedAddr] = useState(false);
+
+  useEffect(() => {
+    if (initialLanIps && initialLanIps.length > 0) {
+      setLanIps(initialLanIps);
+    }
+  }, [initialLanIps]);
+
+  useEffect(() => {
+    if (!allowLan) {
+      return;
+    }
+    let active = true;
+    void getLANIPs()
+      .then((ips) => {
+        if (active && ips.length > 0) {
+          setLanIps(ips);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [allowLan]);
+
   const helperReady = core.helperInstalled && core.helperRunning;
   const isCoreBusy = busyAction === "start" || busyAction === "stop";
   const isSysProxyBusy = busyAction === "systemProxy";
@@ -68,8 +100,22 @@ export function OverviewPage({
     OUTBOUND_MODES.find((m) => m.value === core.mode) ?? OUTBOUND_MODES[0];
   const profileName =
     activeSub?.name || core.activeProfileName || t("common.none");
-  const listenHost = allowLan ? "0.0.0.0" : "127.0.0.1";
+  const primaryLanIp = lanIps[0];
+  const listenHost = allowLan ? (primaryLanIp ?? "0.0.0.0") : "127.0.0.1";
+  const listenAddr = `${listenHost}:${mixedPort}`;
+  const lanTooltip =
+    allowLan && lanIps.length > 1
+      ? lanIps.map((ip) => `${ip}:${mixedPort}`).join(" / ")
+      : listenAddr;
   const nodeCount = activeSub?.nodeCount ?? totalNodes;
+
+  /** 复制当前展示的代理监听地址（allowLan 开启时优先复制真实局域网 IP:端口）。 */
+  function handleCopyListenAddr() {
+    void navigator.clipboard.writeText(listenAddr).then(() => {
+      setCopiedAddr(true);
+      setTimeout(() => setCopiedAddr(false), 1500);
+    });
+  }
 
   /** 点击元数据条中的出站模式时循环切换，减少跳转步骤。 */
   function cycleOutboundMode() {
@@ -131,8 +177,26 @@ export function OverviewPage({
 
         <div className="min-w-0">
           <div className="meta-label">{t("overview.metaPort")}</div>
-          <div className="font-mono-num mt-0.5 truncate text-[14px] font-semibold text-[var(--text-primary)]">
-            {listenHost}:{mixedPort}
+          <div className="mt-0.5 flex items-center gap-1.5">
+            <span
+              title={lanTooltip}
+              className="font-mono-num truncate text-[14px] font-semibold text-[var(--text-primary)]"
+            >
+              {listenAddr}
+            </span>
+            <button
+              type="button"
+              onClick={handleCopyListenAddr}
+              title={allowLan ? t("settings.copyLanAddr") : t("common.copy")}
+              aria-label={allowLan ? t("settings.copyLanAddr") : t("common.copy")}
+              className="tactile inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)]"
+            >
+              {copiedAddr ? (
+                <Check className="h-3 w-3 text-emerald-500" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </button>
           </div>
         </div>
 

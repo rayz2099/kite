@@ -7,6 +7,7 @@ import {
   ListFilter,
   Loader2,
   LockOpen,
+  PencilLine,
   RefreshCw,
   Rss,
   ScanSearch,
@@ -20,6 +21,7 @@ export type NavTab =
   | "activity"
   | "capture"
   | "decrypt"
+  | "rewrite"
   | "overview"
   | "policies"
   | "rules"
@@ -55,6 +57,7 @@ const PROXY_NAV_ITEMS: NavItem[] = [
 const HTTP_NAV_ITEMS: NavItem[] = [
   { id: "capture", labelKey: "nav.capture", icon: ScanSearch },
   { id: "decrypt", labelKey: "nav.decrypt", icon: LockOpen },
+  { id: "rewrite", labelKey: "nav.rewrite", icon: PencilLine },
 ];
 
 /** 桌面主壳：复刻 Surge macOS 分组毛玻璃侧边栏与顶部浮动状态/接管胶囊栏。 */
@@ -122,7 +125,7 @@ export function AppShell({
         )}
 
         {/* 分组导航 */}
-        <nav className="no-drag flex-1 px-2.5 pt-1">
+        <nav className="no-drag min-h-0 flex-1 overflow-y-auto px-2.5 pt-1">
           <div className="space-y-0.5">
             {renderNavButton({
               id: "activity",
@@ -267,8 +270,20 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2">
-          <div className="mx-auto max-w-4xl">
+        <main
+          className={
+            activeTab === "capture"
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4 pt-1"
+              : "min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2"
+          }
+        >
+          <div
+            className={
+              activeTab === "capture"
+                ? "flex min-h-0 flex-1 flex-col"
+                : "mx-auto max-w-4xl"
+            }
+          >
             {helperNeedsUpdate && (
               <div className="glass-card mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-amber-500/35 px-4 py-2.5">
                 <div className="flex min-w-0 items-center gap-2.5 text-amber-700 dark:text-amber-300">

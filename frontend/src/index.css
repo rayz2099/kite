@@ -334,21 +334,29 @@
   }
 }
 
-/* 极细原生风格滚动条 */
+/* 极细原生风格滚动条：预留透明外边距避免紧贴毛玻璃圆角边缘与右侧文字 */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 134, 148, 0.26);
+  background: rgba(128, 134, 148, 0.28);
   border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 134, 148, 0.45);
+  background: rgba(128, 134, 148, 0.48);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }

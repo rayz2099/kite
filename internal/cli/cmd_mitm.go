@@ -28,6 +28,7 @@ func newMITMCmd(rt *cliRuntime) *cobra.Command {
 		newMITMResumeCmd(rt),
 		newMITMCACmd(rt),
 		newMITMScopeCmd(rt),
+		newMITMRewriteCmd(rt),
 		newMITMCapturesCmd(rt),
 		newMITMShowCmd(rt),
 		newMITMCURLCmd(rt),
@@ -538,4 +539,175 @@ func newMITMClearCmd(rt *cliRuntime) *cobra.Command {
 			return p.printKV([][2]string{{"Cleared", "true"}})
 		},
 	}
+}
+
+func newMITMRewriteCmd(rt *cliRuntime) *cobra.Command {
+	rw := &cobra.Command{
+		Use:   "rewrite",
+		Short: "Manage Surge-style HTTP rewrite rules (redirect, reject, header, mock, body)",
+	}
+	rw.AddCommand(
+		&cobra.Command{
+			Use:   "list",
+			Short: "List HTTP rewrite rules",
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				p, err := rt.printer()
+				if err != nil {
+					return err
+				}
+				svc, err := rt.service()
+				if err != nil {
+					return err
+				}
+				st, err := svc.GetMITMStatus(defaultContext(cmd))
+				if err != nil {
+					return err
+				}
+				if p.isJSON() {
+					return p.printJSON(st.Rewrites)
+				}
+				rows := make([][]string, 0, len(st.Rewrites))
+				for _, r := range st.Rewrites {
+					rows = append(rows, []string{r.ID, boolWord(r.Enabled), r.Type, r.URLRegex, r.Target})
+				}
+				return p.printTable([]string{"ID", "ENABLED", "TYPE", "URL REGEX", "TARGET"}, rows)
+			},
+		},
+		newMITMRewriteAddCmd(rt),
+		newMITMRewriteToggleCmd(rt, "enable", "Enable an HTTP rewrite rule", true),
+		newMITMRewriteToggleCmd(rt, "disable", "Disable an HTTP rewrite rule", false),
+		&cobra.Command{
+			Use:   "remove <id>",
+			Short: "Remove an HTTP rewrite rule by ID",
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				p, err := rt.printer()
+				if err != nil {
+					return err
+				}
+				svc, err := rt.service()
+				if err != nil {
+					return err
+				}
+				st, err := svc.RemoveMITMRewrite(defaultContext(cmd), args[0])
+				if err != nil {
+					return err
+				}
+				if p.isJSON() {
+					return p.printJSON(st)
+				}
+				return p.printKV([][2]string{{"Remaining Rewrites", strconv.Itoa(len(st.Rewrites))}})
+			},
+		},
+	)
+	return rw
+}
+
+func newMITMRewriteToggleCmd(rt *cliRuntime, use, short string, enabled bool) *cobra.Command {
+	return &cobra.Command{
+		Use:   use + " <id>",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := rt.printer()
+			if err != nil {
+				return err
+			}
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			st, err := svc.ToggleMITMRewrite(defaultContext(cmd), args[0], enabled)
+			if err != nil {
+				return err
+			}
+			if p.isJSON() {
+				return p.printJSON(st)
+			}
+			return p.printKV([][2]string{{"Rewrite ID", args[0]}, {"Enabled", boolWord(enabled)}})
+		},
+	}
+}
+
+func newMITMRewriteAddCmd(rt *cliRuntime) *cobra.Command {
+	var (
+		ruleType    string
+		name        string
+		urlRegex    string
+		target      string
+		status      int
+		priority    int
+		reqHeaders  []string
+		respHeaders []string
+		bodyPattern string
+		bodyReplace string
+		mockBody    string
+	)
+	cmd := &cobra.Command{
+		Use:   "add <id>",
+		Short: "Add a new HTTP rewrite rule",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := rt.printer()
+			if err != nil {
+				return err
+			}
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			rule := mitm.RewriteRule{
+				ID:              args[0],
+				Name:            name,
+				Enabled:         true,
+				Type:            ruleType,
+				URLRegex:        urlRegex,
+				Priority:        priority,
+				Status:          status,
+				Target:          target,
+				RequestSet:      parseKVHeaders(reqHeaders),
+				ResponseSet:     parseKVHeaders(respHeaders),
+				BodyPattern:     bodyPattern,
+				BodyReplacement: bodyReplace,
+				MockBody:        mockBody,
+			}
+			st, err := svc.AddMITMRewrite(defaultContext(cmd), rule)
+			if err != nil {
+				return err
+			}
+			if p.isJSON() {
+				return p.printJSON(st)
+			}
+			return p.printKV([][2]string{{"Rewrite Added", rule.ID}, {"Total Rewrites", strconv.Itoa(len(st.Rewrites))}})
+		},
+	}
+	cmd.Flags().StringVar(&ruleType, "type", "redirect", "Rewrite type (redirect|reject|header|mock|body)")
+	cmd.Flags().StringVar(&name, "name", "", "Display name")
+	cmd.Flags().StringVar(&urlRegex, "url", "", "URL regex to match")
+	cmd.Flags().StringVar(&target, "target", "", "Redirect target URL")
+	cmd.Flags().IntVar(&status, "status", 0, "HTTP status code (302/307/403/200)")
+	cmd.Flags().IntVar(&priority, "priority", 0, "Execution priority (lower runs first)")
+	cmd.Flags().StringArrayVar(&reqHeaders, "req-header", nil, "Request header KEY=VALUE")
+	cmd.Flags().StringArrayVar(&respHeaders, "resp-header", nil, "Response header KEY=VALUE")
+	cmd.Flags().StringVar(&bodyPattern, "body-pattern", "", "Response body regex pattern")
+	cmd.Flags().StringVar(&bodyReplace, "body-replace", "", "Response body replacement")
+	cmd.Flags().StringVar(&mockBody, "mock-body", "", "Local mock response body")
+	return cmd
+}
+
+func parseKVHeaders(items []string) map[string]string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(items))
+	for _, item := range items {
+		k, v, ok := strings.Cut(item, "=")
+		if !ok {
+			continue
+		}
+		if key := strings.TrimSpace(k); key != "" {
+			out[key] = strings.TrimSpace(v)
+		}
+	}
+	return out
 }

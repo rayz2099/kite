@@ -557,6 +557,9 @@ func TestSynthesizeLocalOverridesWin(t *testing.T) {
 
 			exp, _ := doc["experimental"].(map[string]any)
 			clashAPI, _ := exp["clash_api"].(map[string]any)
+			if ctrl, exists := clashAPI["external_controller"]; exists && ctrl != "" {
+				t.Fatalf("expected external_controller to be removed, got %v", ctrl)
+			}
 			gotMode, _ := clashAPI["default_mode"].(string)
 			if gotMode != tc.wantMode {
 				t.Fatalf("default_mode = %q, want %q", gotMode, tc.wantMode)

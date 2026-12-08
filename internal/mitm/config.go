@@ -27,6 +27,10 @@ var (
 	ErrScopeNotFound = errors.New("mitm: scope not found")
 	// ErrCaptureNotFound 表示指定 ID 的抓包记录已被覆盖或不存在。
 	ErrCaptureNotFound = errors.New("mitm: capture entry not found")
+	// ErrRewriteExists 表示存在同 ID 的 HTTP 重写规则。
+	ErrRewriteExists = errors.New("mitm: rewrite rule already exists")
+	// ErrRewriteNotFound 表示目标 HTTP 重写规则不存在。
+	ErrRewriteNotFound = errors.New("mitm: rewrite rule not found")
 )
 
 // Scope 定义单条 HTTPS/HTTP 解密白名单规则（域名、进程名、PID、客户端 IP 多维度任意组合）。
@@ -39,11 +43,12 @@ type Scope struct {
 	ClientIP     []string `json:"client_ip,omitempty"`
 }
 
-// Config 描述持久化在 <dataDir>/mitm.json 的抓包开关与范围表。
+// Config 描述持久化在 <dataDir>/mitm.json 的抓包开关、范围表与 HTTP 重写规则。
 type Config struct {
-	Enabled      bool    `json:"enabled"`
-	MaxBodyBytes int     `json:"max_body_bytes,omitempty"`
-	Scopes       []Scope `json:"scopes"`
+	Enabled      bool          `json:"enabled"`
+	MaxBodyBytes int           `json:"max_body_bytes,omitempty"`
+	Scopes       []Scope       `json:"scopes"`
+	Rewrites     []RewriteRule `json:"rewrites,omitempty"`
 }
 
 // DefaultConfig 返回安全的默认 MITM 配置（默认关闭，最大 1 MiB 截断采样）。
@@ -52,6 +57,7 @@ func DefaultConfig() Config {
 		Enabled:      false,
 		MaxBodyBytes: DefaultMaxBodyBytes,
 		Scopes:       []Scope{},
+		Rewrites:     []RewriteRule{},
 	}
 }
 
@@ -69,6 +75,15 @@ func (c Config) Normalize() Config {
 			copied[i] = normalizeScope(s)
 		}
 		out.Scopes = copied
+	}
+	if out.Rewrites == nil {
+		out.Rewrites = []RewriteRule{}
+	} else {
+		copied := make([]RewriteRule, len(out.Rewrites))
+		for i, r := range out.Rewrites {
+			copied[i] = normalizeRewriteRule(r)
+		}
+		out.Rewrites = copied
 	}
 	return out
 }
@@ -114,6 +129,16 @@ func (c Config) Validate() error {
 			return fmt.Errorf("duplicate scope id %q: %w", s.ID, ErrScopeExists)
 		}
 		seen[s.ID] = struct{}{}
+	}
+	seenRewrites := make(map[string]struct{}, len(c.Rewrites))
+	for _, r := range c.Rewrites {
+		if err := ValidateRewriteRule(r); err != nil {
+			return err
+		}
+		if _, exists := seenRewrites[r.ID]; exists {
+			return fmt.Errorf("duplicate rewrite id %q: %w", r.ID, ErrRewriteExists)
+		}
+		seenRewrites[r.ID] = struct{}{}
 	}
 	return nil
 }
@@ -298,4 +323,93 @@ func (s *Store) RemoveScope(id string) (Config, error) {
 	}
 	cfg.Scopes = next
 	return s.saveLocked(cfg)
+}
+
+// AddRewrite 校验并追加一条新的 HTTP 重写规则。
+func (s *Store) AddRewrite(rule RewriteRule) (Config, error) {
+	norm := normalizeRewriteRule(rule)
+	if err := ValidateRewriteRule(norm); err != nil {
+		return Config{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	for _, item := range cfg.Rewrites {
+		if item.ID == norm.ID {
+			return Config{}, fmt.Errorf("rewrite %q: %w", norm.ID, ErrRewriteExists)
+		}
+	}
+	cfg.Rewrites = append(cfg.Rewrites, norm)
+	return s.saveLocked(cfg)
+}
+
+// UpdateRewrite 校验并覆盖更新同 ID 的 HTTP 重写规则。
+func (s *Store) UpdateRewrite(rule RewriteRule) (Config, error) {
+	norm := normalizeRewriteRule(rule)
+	if err := ValidateRewriteRule(norm); err != nil {
+		return Config{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	for i, item := range cfg.Rewrites {
+		if item.ID == norm.ID {
+			cfg.Rewrites[i] = norm
+			return s.saveLocked(cfg)
+		}
+	}
+	return Config{}, fmt.Errorf("rewrite %q: %w", norm.ID, ErrRewriteNotFound)
+}
+
+// RemoveRewrite 按 ID 删除指定的 HTTP 重写规则。
+func (s *Store) RemoveRewrite(id string) (Config, error) {
+	trimmed := strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	next := make([]RewriteRule, 0, len(cfg.Rewrites))
+	found := false
+	for _, item := range cfg.Rewrites {
+		if item.ID == trimmed {
+			found = true
+			continue
+		}
+		next = append(next, item)
+	}
+	if !found {
+		return Config{}, fmt.Errorf("rewrite %q: %w", trimmed, ErrRewriteNotFound)
+	}
+	cfg.Rewrites = next
+	return s.saveLocked(cfg)
+}
+
+// ToggleRewrite 切换指定 ID 的重写规则启用状态并返回更新后配置及规则快照。
+func (s *Store) ToggleRewrite(id string, enabled bool) (Config, RewriteRule, error) {
+	trimmed := strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, RewriteRule{}, err
+	}
+	for i, item := range cfg.Rewrites {
+		if item.ID == trimmed {
+			cfg.Rewrites[i].Enabled = enabled
+			saved, err := s.saveLocked(cfg)
+			if err != nil {
+				return Config{}, RewriteRule{}, err
+			}
+			return saved, saved.Rewrites[i], nil
+		}
+	}
+	return Config{}, RewriteRule{}, fmt.Errorf("rewrite %q: %w", trimmed, ErrRewriteNotFound)
 }

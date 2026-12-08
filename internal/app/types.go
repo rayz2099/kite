@@ -64,11 +64,12 @@ type Settings struct {
 	LaunchAtLogin      bool   `json:"launchAtLogin"`
 	AutoStartProxy     bool   `json:"autoStartProxy"`
 	ShowTraySpeed      bool   `json:"showTraySpeed"`
-	TUNEnabled         bool   `json:"tunEnabled"`
-	SystemProxyEnabled bool   `json:"systemProxyEnabled"`
-	AllowLAN           bool   `json:"allowLan"`
-	MixedPort          int    `json:"mixedPort"`
-	Mode               string `json:"mode"`
+	TUNEnabled          bool     `json:"tunEnabled"`
+	SystemProxyEnabled  bool     `json:"systemProxyEnabled"`
+	AllowLAN            bool     `json:"allowLan"`
+	MixedPort           int      `json:"mixedPort"`
+	LANIPs              []string `json:"lanIps,omitempty"`
+	Mode                string   `json:"mode"`
 	LogLevel           string `json:"logLevel"`
 	LogDir              string `json:"logDir"`
 	HelperLogPath       string `json:"helperLogPath"`

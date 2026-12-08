@@ -39,9 +39,11 @@ type Entry struct {
 	ALPN                  string              `json:"alpn,omitempty"`
 	ClientIP              string              `json:"clientIp,omitempty"`
 	ProcessName           string              `json:"processName,omitempty"`
+	ProcessPath           string              `json:"processPath,omitempty"`
 	ProcessID             uint32              `json:"processId,omitempty"`
 	RequestHeaders        map[string][]string `json:"requestHeaders,omitempty"`
 	ResponseHeaders       map[string][]string `json:"responseHeaders,omitempty"`
+	ResponseTrailers      map[string][]string `json:"responseTrailers,omitempty"`
 	RequestBody           []byte              `json:"requestBody,omitempty"`
 	ResponseBody          []byte              `json:"responseBody,omitempty"`
 	RequestBodySize       int64               `json:"requestBodySize"`
@@ -50,6 +52,11 @@ type Entry struct {
 	ResponseBodyTruncated bool                `json:"responseBodyTruncated,omitempty"`
 	DecodedRequestBody    string              `json:"decodedRequestBody,omitempty"`
 	DecodedResponseBody   string              `json:"decodedResponseBody,omitempty"`
+	RequestBodyFormat     string              `json:"requestBodyFormat,omitempty"`
+	ResponseBodyFormat    string              `json:"responseBodyFormat,omitempty"`
+	RequestBodyHex        string              `json:"requestBodyHex,omitempty"`
+	ResponseBodyHex       string              `json:"responseBodyHex,omitempty"`
+	ResponseBodyBase64    string              `json:"responseBodyBase64,omitempty"`
 	RequestBinary         bool                `json:"requestBinary,omitempty"`
 	ResponseBinary        bool                `json:"responseBinary,omitempty"`
 	ContentType           string              `json:"contentType,omitempty"`
@@ -70,6 +77,7 @@ type EntrySummary struct {
 	ALPN             string `json:"alpn,omitempty"`
 	ClientIP         string `json:"clientIp,omitempty"`
 	ProcessName      string `json:"processName,omitempty"`
+	ProcessPath      string `json:"processPath,omitempty"`
 	ProcessID        uint32 `json:"processId,omitempty"`
 	RequestBodySize  int64  `json:"requestBodySize"`
 	ResponseBodySize int64  `json:"responseBodySize"`
@@ -77,19 +85,21 @@ type EntrySummary struct {
 	Warning          string `json:"warning,omitempty"`
 }
 
-// CaptureFilter 定义按左侧三栏树（进程 / 移动设备 IP / 域名）与关键词组合筛选条件。
+// CaptureFilter 定义按左侧三栏树（进程 / 移动设备 IP / 域名）、多选 ID 列表与关键词组合筛选条件。
 type CaptureFilter struct {
-	Process  string `json:"process,omitempty"`
-	ClientIP string `json:"clientIp,omitempty"`
-	Domain   string `json:"domain,omitempty"`
-	Search   string `json:"search,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	Process  string   `json:"process,omitempty"`
+	ClientIP string   `json:"clientIp,omitempty"`
+	Domain   string   `json:"domain,omitempty"`
+	Search   string   `json:"search,omitempty"`
+	IDs      []string `json:"ids,omitempty"`
+	Limit    int      `json:"limit,omitempty"`
 }
 
 // GroupCount 表示左侧树状分组中的单个节点计数。
 type GroupCount struct {
 	Name  string `json:"name"`
 	Count int    `json:"count"`
+	Path  string `json:"path,omitempty"`
 }
 
 // CaptureGroups 按 Proxyman 风格汇总当前缓冲内的本机进程、移动设备 IP 与域名分组计数。
@@ -202,6 +212,9 @@ func mergeCaptureEntry(prev, next Entry) Entry {
 	if merged.Method == "" {
 		merged.Method = prev.Method
 	}
+	if merged.ProcessPath == "" {
+		merged.ProcessPath = prev.ProcessPath
+	}
 	if merged.Path == "" {
 		merged.Path = prev.Path
 	}
@@ -210,6 +223,9 @@ func mergeCaptureEntry(prev, next Entry) Entry {
 	}
 	if len(merged.RequestHeaders) == 0 {
 		merged.RequestHeaders = prev.RequestHeaders
+	}
+	if len(merged.ResponseTrailers) == 0 {
+		merged.ResponseTrailers = prev.ResponseTrailers
 	}
 	if len(merged.RequestBody) == 0 && len(prev.RequestBody) > 0 {
 		merged.RequestBody = prev.RequestBody
@@ -242,6 +258,7 @@ func (b *CaptureBuffer) List(filter CaptureFilter) CaptureListResult {
 	b.mu.RUnlock()
 
 	groups := buildCaptureGroups(snapshot)
+	idSet := buildIDFilterSet(filter.IDs)
 	limit := filter.Limit
 	if limit <= 0 || limit > b.capacity {
 		limit = b.capacity
@@ -250,7 +267,7 @@ func (b *CaptureBuffer) List(filter CaptureFilter) CaptureListResult {
 	items := make([]EntrySummary, 0, min(limit, len(snapshot)))
 	for i := len(snapshot) - 1; i >= 0; i-- {
 		e := snapshot[i]
-		if !matchesCaptureFilter(e, filter) {
+		if !matchesCaptureFilter(e, filter, idSet) {
 			continue
 		}
 		items = append(items, summarizeEntry(e))
@@ -267,7 +284,7 @@ func (b *CaptureBuffer) List(filter CaptureFilter) CaptureListResult {
 	}
 }
 
-// Get 按 ID 返回完整抓包详情，并在读取时自动按 Content-Encoding 解压请求体与响应体。
+// Get 按 ID 返回完整抓包详情，并在读取时自动解压并按格式解码请求体、响应体与 Hex 视图。
 func (b *CaptureBuffer) Get(id string) (Entry, error) {
 	b.mu.RLock()
 	idx, ok := b.index[strings.TrimSpace(id)]
@@ -278,14 +295,7 @@ func (b *CaptureBuffer) Get(id string) (Entry, error) {
 	entry := b.entries[idx]
 	b.mu.RUnlock()
 
-	entry.DecodedRequestBody, entry.RequestBinary = decodeBodyForPreview(
-		entry.RequestBody,
-		headerFirstValue(entry.RequestHeaders, "Content-Encoding"),
-	)
-	entry.DecodedResponseBody, entry.ResponseBinary = decodeBodyForPreview(
-		entry.ResponseBody,
-		headerFirstValue(entry.ResponseHeaders, "Content-Encoding"),
-	)
+	populateEntryPreview(&entry)
 	return entry, nil
 }
 
@@ -296,22 +306,40 @@ func (b *CaptureBuffer) AllMatching(filter CaptureFilter) []Entry {
 	copy(snapshot, b.entries)
 	b.mu.RUnlock()
 
+	idSet := buildIDFilterSet(filter.IDs)
 	out := make([]Entry, 0, len(snapshot))
 	for _, e := range snapshot {
-		if !matchesCaptureFilter(e, filter) {
+		if !matchesCaptureFilter(e, filter, idSet) {
 			continue
 		}
-		e.DecodedRequestBody, e.RequestBinary = decodeBodyForPreview(
-			e.RequestBody,
-			headerFirstValue(e.RequestHeaders, "Content-Encoding"),
-		)
-		e.DecodedResponseBody, e.ResponseBinary = decodeBodyForPreview(
-			e.ResponseBody,
-			headerFirstValue(e.ResponseHeaders, "Content-Encoding"),
-		)
+		populateEntryPreview(&e)
 		out = append(out, e)
 	}
 	return out
+}
+
+func populateEntryPreview(entry *Entry) {
+	reqCT := headerFirstValue(entry.RequestHeaders, "Content-Type")
+	reqCE := headerFirstValue(entry.RequestHeaders, "Content-Encoding")
+	reqGE := headerFirstValue(entry.RequestHeaders, "Grpc-Encoding")
+	reqRes := decodeBodyWithFormat(entry.RequestBody, reqCT, reqCE, reqGE)
+	entry.DecodedRequestBody = reqRes.Text
+	entry.RequestBodyFormat = reqRes.Format
+	entry.RequestBodyHex = reqRes.HexDump
+	entry.RequestBinary = reqRes.IsBinary
+
+	respCT := entry.ContentType
+	if respCT == "" {
+		respCT = headerFirstValue(entry.ResponseHeaders, "Content-Type")
+	}
+	respCE := headerFirstValue(entry.ResponseHeaders, "Content-Encoding")
+	respGE := headerFirstValue(entry.ResponseHeaders, "Grpc-Encoding")
+	respRes := decodeBodyWithFormat(entry.ResponseBody, respCT, respCE, respGE)
+	entry.DecodedResponseBody = respRes.Text
+	entry.ResponseBodyFormat = respRes.Format
+	entry.ResponseBodyHex = respRes.HexDump
+	entry.ResponseBodyBase64 = respRes.Base64
+	entry.ResponseBinary = respRes.IsBinary
 }
 
 func summarizeEntry(e Entry) EntrySummary {
@@ -328,6 +356,7 @@ func summarizeEntry(e Entry) EntrySummary {
 		ALPN:             e.ALPN,
 		ClientIP:         e.ClientIP,
 		ProcessName:      e.ProcessName,
+		ProcessPath:      e.ProcessPath,
 		ProcessID:        e.ProcessID,
 		RequestBodySize:  e.RequestBodySize,
 		ResponseBodySize: e.ResponseBodySize,
@@ -338,12 +367,16 @@ func summarizeEntry(e Entry) EntrySummary {
 
 func buildCaptureGroups(entries []Entry) CaptureGroups {
 	procMap := make(map[string]int)
+	procPaths := make(map[string]string)
 	devMap := make(map[string]int)
 	domMap := make(map[string]int)
 
 	for _, e := range entries {
 		if e.ProcessName != "" {
 			procMap[e.ProcessName]++
+			if e.ProcessPath != "" && procPaths[e.ProcessName] == "" {
+				procPaths[e.ProcessName] = e.ProcessPath
+			}
 		}
 		if e.ClientIP != "" && !isLoopbackLabel(e.ClientIP) {
 			devMap[e.ClientIP]++
@@ -354,16 +387,20 @@ func buildCaptureGroups(entries []Entry) CaptureGroups {
 	}
 
 	return CaptureGroups{
-		Processes: sortGroupCounts(procMap),
-		Devices:   sortGroupCounts(devMap),
-		Domains:   sortGroupCounts(domMap),
+		Processes: sortGroupCounts(procMap, procPaths),
+		Devices:   sortGroupCounts(devMap, nil),
+		Domains:   sortGroupCounts(domMap, nil),
 	}
 }
 
-func sortGroupCounts(counts map[string]int) []GroupCount {
+func sortGroupCounts(counts map[string]int, paths map[string]string) []GroupCount {
 	out := make([]GroupCount, 0, len(counts))
 	for name, count := range counts {
-		out = append(out, GroupCount{Name: name, Count: count})
+		var p string
+		if paths != nil {
+			p = paths[name]
+		}
+		out = append(out, GroupCount{Name: name, Count: count, Path: p})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Count != out[j].Count {
@@ -378,7 +415,25 @@ func isLoopbackLabel(ip string) bool {
 	return ip == "127.0.0.1" || ip == "::1"
 }
 
-func matchesCaptureFilter(e Entry, filter CaptureFilter) bool {
+func buildIDFilterSet(ids []string) map[string]struct{} {
+	if len(ids) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			set[trimmed] = struct{}{}
+		}
+	}
+	return set
+}
+
+func matchesCaptureFilter(e Entry, filter CaptureFilter, idSet map[string]struct{}) bool {
+	if len(idSet) > 0 {
+		if _, ok := idSet[e.ID]; !ok {
+			return false
+		}
+	}
 	if filter.Process != "" && !strings.EqualFold(e.ProcessName, strings.TrimSpace(filter.Process)) {
 		return false
 	}
@@ -410,17 +465,6 @@ func headerFirstValue(headers map[string][]string, name string) string {
 		}
 	}
 	return ""
-}
-
-func decodeBodyForPreview(raw []byte, contentEncoding string) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	decoded := decompressBody(raw, contentEncoding)
-	if isPrintableUTF8(decoded) {
-		return string(decoded), false
-	}
-	return "", true
 }
 
 func decompressBody(raw []byte, contentEncoding string) []byte {
@@ -475,7 +519,8 @@ func isPrintableUTF8(data []byte) bool {
 		return false
 	}
 	for _, b := range data {
-		if b == 0 {
+		// 排除 NUL 及除 \t/\n/\r 外的 ASCII 控制字符，避免 Protobuf 长度前缀被误判成可读文本。
+		if (b < 0x20 && b != '\t' && b != '\n' && b != '\r') || b == 0x7f {
 			return false
 		}
 	}

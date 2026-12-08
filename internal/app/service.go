@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rayz2099/kite/internal/agent"
 	"github.com/rayz2099/kite/internal/dns"
 	"github.com/rayz2099/kite/internal/helper"
 	"github.com/rayz2099/kite/internal/ipc"
@@ -88,6 +89,11 @@ type KiteService struct {
 	mitmStore        *mitm.Store
 	mitmCA           *mitm.CAManager
 	mitmOnboarding   *mitm.OnboardingServer
+	agentStore       *agent.Store
+	agentHTTP        *agent.HTTPServer
+	agentHTTPMu      sync.Mutex
+	agentTokenMu     sync.RWMutex
+	agentTokenCached string
 	fetcher          *subscription.Fetcher
 	logger           *slog.Logger
 	platform         string
@@ -218,8 +224,12 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 			return nil, fmt.Errorf("init mitm ca manager: %w", err)
 		}
 	}
+	agentStore, err := agent.NewStore(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("init agent store: %w", err)
+	}
 
-	return &KiteService{
+	svc := &KiteService{
 		ipc:              cfg.IPCClient,
 		store:            cfg.Store,
 		ruleStore:        ruleStore,
@@ -228,26 +238,31 @@ func NewKiteService(cfg Config) (*KiteService, error) {
 		mitmStore:        mitmStore,
 		mitmCA:           mitmCA,
 		mitmOnboarding:   mitm.NewOnboardingServer(mitmCA),
+		agentStore:       agentStore,
 		fetcher:          fetcher,
-		logger:        logger,
-		platform:      platform,
-		version:       version,
-		helperBinary:  strings.TrimSpace(cfg.HelperBinary),
-		logDir:        logDir,
-		guiLogPath:    guiLogPath,
-		helperLogPath: helperLogPath,
+		logger:           logger,
+		platform:         platform,
+		version:          version,
+		helperBinary:     strings.TrimSpace(cfg.HelperBinary),
+		logDir:           logDir,
+		guiLogPath:       guiLogPath,
+		helperLogPath:    helperLogPath,
 		setLogLevel:      cfg.SetLogLevel,
 		desktop:          desktop,
 		sysProxy:         sysProxy,
 		installFn:        installFn,
-		uninstallFn:   uninstallFn,
+		uninstallFn:      uninstallFn,
 		isInstalled:      isInstalled,
 		updateAPIURL:     updateAPIURL,
 		updateHTTPClient: cfg.UpdateHTTPClient,
 		openURLFn:        openURLFn,
 		applyUpdateFn:    applyUpdateFn,
 		onStateChange:    cfg.OnStateChange,
-	}, nil
+	}
+	if mcpSrv, mcpErr := svc.NewMCPServer(); mcpErr == nil {
+		svc.agentHTTP = agent.NewHTTPServer(mcpSrv, svc.currentAgentToken, version)
+	}
+	return svc, nil
 }
 
 // RegisterStateHook 为指定 KiteService 注册状态变更回调，避免在绑定服务上暴露非 JSON 可序列化的导出方法。

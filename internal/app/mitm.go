@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -21,16 +22,25 @@ type MITMStatus struct {
 	CAFingerprint string              `json:"caFingerprint"`
 	CATrusted     bool                `json:"caTrusted"`
 	Scopes        []mitm.Scope        `json:"scopes"`
+	Rewrites      []mitm.RewriteRule  `json:"rewrites"`
 	CaptureCount  int                 `json:"captureCount"`
 	Onboarding    mitm.OnboardingInfo `json:"onboarding"`
 }
 
-// Close 释放应用服务持有的局域网临时端口等资源（如移动端 CA 引导 HTTP 服务）。
+// Close 释放应用服务持有的局域网临时端口与本地 HTTP MCP 服务等资源。
 func (s *KiteService) Close(ctx context.Context) error {
+	var firstErr error
 	if s.mitmOnboarding != nil {
-		return s.mitmOnboarding.Stop(ctx)
+		if err := s.mitmOnboarding.Stop(ctx); err != nil {
+			firstErr = err
+		}
 	}
-	return nil
+	if s.agentHTTP != nil {
+		if err := s.agentHTTP.Stop(ctx); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func (s *KiteService) attachMITMConfig(opts *profile.SynthOptions) error {
@@ -50,6 +60,7 @@ func (s *KiteService) attachMITMConfig(opts *profile.SynthOptions) error {
 		Enabled:         cfg.Enabled,
 		MaxBodyBytes:    cfg.MaxBodyBytes,
 		Scopes:          cfg.Scopes,
+		Rewrites:        cfg.Rewrites,
 	}
 	return nil
 }
@@ -76,6 +87,7 @@ func (s *KiteService) GetMITMStatus(ctx context.Context) (MITMStatus, error) {
 		CAFingerprint: fp,
 		CATrusted:     trusted,
 		Scopes:        cfg.Scopes,
+		Rewrites:      cfg.Rewrites,
 		Onboarding:    s.mitmOnboarding.Info(),
 	}
 
@@ -90,6 +102,9 @@ func (s *KiteService) GetMITMStatus(ctx context.Context) (MITMStatus, error) {
 	}
 	if out.Scopes == nil {
 		out.Scopes = []mitm.Scope{}
+	}
+	if out.Rewrites == nil {
+		out.Rewrites = []mitm.RewriteRule{}
 	}
 	return out, nil
 }
@@ -152,6 +167,81 @@ func (s *KiteService) RemoveMITMScope(ctx context.Context, id string) (MITMStatu
 		if err := s.ipc.RemoveMITMScope(ctx, ipc.MITMRemoveScopeRequest{ID: id}); err != nil {
 			_, _ = s.mitmStore.Save(prev)
 			return MITMStatus{}, fmt.Errorf("remove mitm scope from core: %w", err)
+		}
+	}
+
+	s.notifyStateChanged()
+	return s.GetMITMStatus(ctx)
+}
+
+// AddMITMRewrite 新增并持久化一条 HTTP 重写规则；Core 运行中时若已启用则同步热生效。
+func (s *KiteService) AddMITMRewrite(ctx context.Context, rule mitm.RewriteRule) (MITMStatus, error) {
+	if _, err := s.mitmStore.AddRewrite(rule); err != nil {
+		return MITMStatus{}, fmt.Errorf("save mitm rewrite: %w", err)
+	}
+	if st, err := s.ipc.Status(ctx); err == nil && st.Running && rule.Enabled {
+		if err := s.ipc.UpsertMITMRewrite(ctx, rule); err != nil {
+			_, _ = s.mitmStore.RemoveRewrite(rule.ID)
+			return MITMStatus{}, fmt.Errorf("apply mitm rewrite to core: %w", err)
+		}
+	}
+
+	s.notifyStateChanged()
+	return s.GetMITMStatus(ctx)
+}
+
+// UpdateMITMRewrite 校验并更新现有 HTTP 重写规则；Core 运行中时同步热更新或卸载。
+func (s *KiteService) UpdateMITMRewrite(ctx context.Context, rule mitm.RewriteRule) (MITMStatus, error) {
+	prev, err := s.mitmStore.Load()
+	if err != nil {
+		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
+	}
+	if _, err := s.mitmStore.UpdateRewrite(rule); err != nil {
+		return MITMStatus{}, fmt.Errorf("update mitm rewrite: %w", err)
+	}
+	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
+		if err := s.ipc.UpsertMITMRewrite(ctx, rule); err != nil {
+			_, _ = s.mitmStore.Save(prev)
+			return MITMStatus{}, fmt.Errorf("sync mitm rewrite to core: %w", err)
+		}
+	}
+
+	s.notifyStateChanged()
+	return s.GetMITMStatus(ctx)
+}
+
+// RemoveMITMRewrite 按 ID 移除 HTTP 重写规则；Core 运行中时同步热卸载。
+func (s *KiteService) RemoveMITMRewrite(ctx context.Context, id string) (MITMStatus, error) {
+	prev, err := s.mitmStore.Load()
+	if err != nil {
+		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
+	}
+	if _, err := s.mitmStore.RemoveRewrite(id); err != nil {
+		return MITMStatus{}, fmt.Errorf("remove mitm rewrite: %w", err)
+	}
+	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
+		_ = s.ipc.RemoveMITMRewrite(ctx, ipc.MITMRemoveRewriteRequest{ID: id})
+	}
+	_ = prev
+
+	s.notifyStateChanged()
+	return s.GetMITMStatus(ctx)
+}
+
+// ToggleMITMRewrite 切换指定 ID 重写规则的启用态并热同步运行中的 Core。
+func (s *KiteService) ToggleMITMRewrite(ctx context.Context, id string, enabled bool) (MITMStatus, error) {
+	prev, err := s.mitmStore.Load()
+	if err != nil {
+		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
+	}
+	_, rule, err := s.mitmStore.ToggleRewrite(id, enabled)
+	if err != nil {
+		return MITMStatus{}, fmt.Errorf("toggle mitm rewrite: %w", err)
+	}
+	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
+		if err := s.ipc.UpsertMITMRewrite(ctx, rule); err != nil {
+			_, _ = s.mitmStore.Save(prev)
+			return MITMStatus{}, fmt.Errorf("sync toggled mitm rewrite: %w", err)
 		}
 	}
 
@@ -238,4 +328,33 @@ func (s *KiteService) ExportMITMHAR(ctx context.Context, filter mitm.CaptureFilt
 		return "", fmt.Errorf("export har: %w", err)
 	}
 	return string(harBytes), nil
+}
+
+// SaveMITMHAR 弹出系统原生保存对话框（默认预填带时间戳的 .har 文件名），并将筛选后的抓包结果写入用户选定路径。
+func (s *KiteService) SaveMITMHAR(ctx context.Context, filter mitm.CaptureFilter) (string, error) {
+	defaultName := fmt.Sprintf("kite-capture-%s.har", time.Now().Format("20060102-150405"))
+	path, err := s.desktop.SaveFile(ctx, "Export HAR", defaultName, "HTTP Archive (*.har)", []string{"har"})
+	if err != nil {
+		return "", fmt.Errorf("choose har save path: %w", err)
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", nil
+	}
+	if !strings.HasSuffix(strings.ToLower(path), ".har") {
+		path += ".har"
+	}
+	harText, err := s.ExportMITMHAR(ctx, filter)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, []byte(harText), 0o644); err != nil {
+		return "", fmt.Errorf("write har file: %w", err)
+	}
+	return path, nil
+}
+
+// GetMITMProcessIcons 根据进程名与可执行路径映射批量解析 macOS 系统应用图标，返回 PNG Data URL 映射。
+func (s *KiteService) GetMITMProcessIcons(ctx context.Context, targets map[string]string) map[string]string {
+	return mitm.ResolveAppIcons(ctx, targets)
 }

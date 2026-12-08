@@ -1,35 +1,22 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, Check, Link2, Terminal } from "lucide-react";
+import { AlertTriangle, Check, Copy, Link2, Terminal, X } from "lucide-react";
 import type { Entry } from "../api/kite";
 import { useI18n } from "../i18n";
+import { CaptureBodyView, type BodyViewMode } from "./CaptureBodyView";
 
 type InspectorTab =
   | "overview"
   | "reqHeaders"
   | "reqBody"
   | "respHeaders"
-  | "respBody";
+  | "respBody"
+  | "rawHttp";
 
 interface CaptureInspectorProps {
   entry: Entry | null;
   loading: boolean;
   onCopyCurl: (id: string) => Promise<void>;
-}
-
-/** 格式化正文内容；仅当内容本身合法 JSON 且启用 pretty 开关时展开缩进，不掩盖格式错误。 */
-function formatBodyText(raw: string, pretty: boolean): string {
-  if (!pretty || !raw) {
-    return raw;
-  }
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-    return raw;
-  }
-  try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
-  } catch {
-    return raw;
-  }
+  onClose?: () => void;
 }
 
 function formatByteCount(bytes: number): string {
@@ -45,55 +32,124 @@ function formatByteCount(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatFormatLabel(fmt?: string): string {
+  switch (fmt) {
+    case "grpc":
+      return "gRPC";
+    case "protobuf":
+      return "Protobuf";
+    case "json":
+      return "JSON";
+    case "sse":
+      return "SSE";
+    case "form":
+      return "Form";
+    case "image":
+      return "Image";
+    case "binary":
+      return "Binary";
+    case "text":
+      return "Text";
+    default:
+      return "";
+  }
+}
+
 function renderHeadersTable(
   headers: Record<string, string[]> | undefined,
   emptyText: string,
+  highlightKeys?: string[],
 ) {
   const keys = Object.keys(headers ?? {}).sort((a, b) =>
     a.toLowerCase().localeCompare(b.toLowerCase()),
   );
   if (keys.length === 0) {
     return (
-      <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
+      <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">
         {emptyText}
       </div>
     );
   }
+  const hiSet = new Set((highlightKeys ?? []).map((k) => k.toLowerCase()));
   return (
     <div className="divide-y divide-[var(--glass-divider)] text-[12px]">
-      {keys.map((k) => (
-        <div key={k} className="grid grid-cols-[180px_1fr] gap-3 py-1.5">
-          <span className="truncate font-mono font-medium text-[var(--text-secondary)]">
-            {k}
-          </span>
-          <span className="break-all font-mono text-[var(--text-primary)]">
-            {(headers?.[k] ?? []).join(", ")}
-          </span>
-        </div>
-      ))}
+      {keys.map((k) => {
+        const highlight = hiSet.has(k.toLowerCase());
+        return (
+          <div key={k} className="grid grid-cols-[180px_1fr] gap-3 py-1.5">
+            <span
+              className={`truncate font-mono font-medium ${
+                highlight
+                  ? "text-sky-600 dark:text-sky-300"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
+              {k}
+            </span>
+            <span className="break-all font-mono text-[var(--text-primary)]">
+              {(headers?.[k] ?? []).join(", ")}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-/** 右侧请求/响应明文详情检查器：提供概览、头表、JSON 美化与一键复制 cURL。 */
+function formatRawHeaders(headers?: Record<string, string[]>): string {
+  if (!headers) {
+    return "";
+  }
+  return Object.keys(headers)
+    .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+    .flatMap((k) => (headers[k] ?? []).map((v) => `${k}: ${v}`))
+    .join("\n");
+}
+
+function buildRawHTTPText(entry: Entry): string {
+  const proto = entry.alpn === "h2" ? "HTTP/2" : "HTTP/1.1";
+  const reqHead = `${entry.method} ${entry.path || "/"} ${proto}\nHost: ${entry.host}`;
+  const reqHdrs = formatRawHeaders(entry.requestHeaders);
+  const reqBody = entry.decodedRequestBody || entry.requestBodyHex || "";
+
+  const respHead = `${proto} ${entry.status || 0}`;
+  const respHdrs = formatRawHeaders(entry.responseHeaders);
+  const trailerHdrs = formatRawHeaders(entry.responseTrailers);
+  const respBody = entry.decodedResponseBody || entry.responseBodyHex || "";
+
+  return [
+    [reqHead, reqHdrs].filter(Boolean).join("\n") + (reqBody ? `\n\n${reqBody}` : ""),
+    [respHead, respHdrs, trailerHdrs ? `# Trailers\n${trailerHdrs}` : ""]
+      .filter(Boolean)
+      .join("\n") + (respBody ? `\n\n${respBody}` : ""),
+  ].join("\n\n────────────────────────\n\n");
+}
+
+/** 抓包明文详情检查器：支持 Auto/Hex/Raw 视图切换、gRPC/Protobuf 解码、Trailers 与 Raw HTTP 完整报文。 */
 export function CaptureInspector({
   entry,
   loading,
   onCopyCurl,
+  onClose,
 }: CaptureInspectorProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<InspectorTab>("respBody");
-  const [prettyJson, setPrettyJson] = useState(true);
+  const [viewMode, setViewMode] = useState<BodyViewMode>("auto");
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedBody, setCopiedBody] = useState(false);
 
   const fullUrl = useMemo(() => {
     if (!entry) {
       return "";
     }
-    const scheme = entry.scheme || "https";
-    return `${scheme}://${entry.host}${entry.path}`;
+    return `${entry.scheme || "https"}://${entry.host}${entry.path}`;
   }, [entry]);
+
+  const rawHttpText = useMemo(
+    () => (entry ? buildRawHTTPText(entry) : ""),
+    [entry],
+  );
 
   if (!entry) {
     return (
@@ -109,7 +165,19 @@ export function CaptureInspector({
     { id: "reqBody", label: t("capture.tabReqBody") },
     { id: "respHeaders", label: t("capture.tabRespHeaders") },
     { id: "respBody", label: t("capture.tabRespBody") },
+    { id: "rawHttp", label: t("capture.tabRawHttp") },
   ];
+
+  const isBodyTab = tab === "reqBody" || tab === "respBody";
+  const activeFormat =
+    tab === "reqBody"
+      ? entry.requestBodyFormat
+      : tab === "respBody"
+        ? entry.responseBodyFormat
+        : "";
+  const formatLabel = formatFormatLabel(activeFormat);
+  const hasTrailers =
+    entry.responseTrailers && Object.keys(entry.responseTrailers).length > 0;
 
   async function handleCurl() {
     if (!entry) {
@@ -126,15 +194,25 @@ export function CaptureInspector({
     setTimeout(() => setCopiedUrl(false), 1500);
   }
 
-  const reqBodyText = formatBodyText(entry.decodedRequestBody ?? "", prettyJson);
-  const respBodyText = formatBodyText(
-    entry.decodedResponseBody ?? "",
-    prettyJson,
-  );
+  async function handleCopyBody() {
+    if (!entry) {
+      return;
+    }
+    const text =
+      tab === "reqBody"
+        ? entry.decodedRequestBody || entry.requestBodyHex || ""
+        : entry.decodedResponseBody || entry.responseBodyHex || "";
+    if (!text) {
+      return;
+    }
+    await navigator.clipboard.writeText(text);
+    setCopiedBody(true);
+    setTimeout(() => setCopiedBody(false), 1500);
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* 顶部 URL、状态与导出动作条 */}
+      {/* 顶部 URL、状态与图标动作条 */}
       <div className="shrink-0 space-y-2 border-b border-[var(--glass-divider)] p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
@@ -167,33 +245,44 @@ export function CaptureInspector({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
+              title={copiedUrl ? t("capture.copied") : t("capture.copyUrl")}
+              aria-label={t("capture.copyUrl")}
               onClick={() => void handleCopyUrl()}
-              className="glass-pill inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="glass-pill inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               {copiedUrl ? (
-                <Check className="h-3 w-3 text-emerald-500" />
+                <Check className="h-3.5 w-3.5 text-emerald-500" />
               ) : (
-                <Link2 className="h-3 w-3" />
+                <Link2 className="h-3.5 w-3.5" />
               )}
-              <span>{copiedUrl ? t("capture.copied") : t("capture.copyUrl")}</span>
             </button>
             <button
               type="button"
+              title={copiedCurl ? t("capture.copied") : t("capture.copyCurl")}
+              aria-label={t("capture.copyCurl")}
               onClick={() => void handleCurl()}
-              className="glass-pill inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="glass-pill inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               {copiedCurl ? (
-                <Check className="h-3 w-3 text-emerald-500" />
+                <Check className="h-3.5 w-3.5 text-emerald-500" />
               ) : (
-                <Terminal className="h-3 w-3" />
+                <Terminal className="h-3.5 w-3.5" />
               )}
-              <span>
-                {copiedCurl ? t("capture.copied") : t("capture.copyCurl")}
-              </span>
             </button>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                title={t("common.dismiss")}
+                aria-label={t("common.dismiss")}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -211,15 +300,15 @@ export function CaptureInspector({
           </div>
         )}
 
-        {/* 标签切换与 JSON 美化开关 */}
-        <div className="flex items-center justify-between gap-2 pt-0.5">
+        {/* 标签栏 + 格式徽章 + Auto/Hex/Raw 切换 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap gap-1">
             {tabs.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
                   tab === item.id
                     ? "glass-pill text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--glass-subtle)] hover:text-[var(--text-primary)]"
@@ -230,14 +319,47 @@ export function CaptureInspector({
             ))}
           </div>
 
-          {(tab === "reqBody" || tab === "respBody") && (
-            <button
-              type="button"
-              onClick={() => setPrettyJson((v) => !v)}
-              className="rounded-lg bg-[var(--glass-subtle)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              {prettyJson ? t("capture.prettyJson") : t("capture.rawBody")}
-            </button>
+          {isBodyTab && (
+            <div className="flex items-center gap-1.5">
+              {formatLabel && (
+                <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-600 dark:text-violet-300">
+                  {formatLabel}
+                </span>
+              )}
+              <div className="inline-flex rounded-lg bg-[var(--glass-subtle)] p-0.5 text-[10.5px]">
+                {(["auto", "hex", "raw"] as BodyViewMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setViewMode(mode)}
+                    className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                      viewMode === mode
+                        ? "glass-pill text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {mode === "auto"
+                      ? t("capture.viewAuto")
+                      : mode === "hex"
+                        ? t("capture.viewHex")
+                        : t("capture.viewRaw")}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                title={copiedBody ? t("capture.copied") : t("capture.copyBody")}
+                aria-label={t("capture.copyBody")}
+                onClick={() => void handleCopyBody()}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--glass-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                {copiedBody ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -246,53 +368,29 @@ export function CaptureInspector({
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {tab === "overview" && (
           <div className="grid grid-cols-[120px_1fr] gap-y-2 text-[12px]">
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewScheme")}
-            </span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewScheme")}</span>
             <span className="font-mono">{entry.scheme || "-"}</span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewHost")}
-            </span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewHost")}</span>
             <span className="font-mono">{entry.host}</span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewPath")}
-            </span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewPath")}</span>
             <span className="break-all font-mono">{entry.path}</span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewStatus")}
-            </span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewStatus")}</span>
             <span className="font-mono">{entry.status}</span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewProcess")}
-            </span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewProcess")}</span>
             <span className="font-mono">
               {entry.processName
                 ? `${entry.processName}${entry.processId ? ` (${entry.processId})` : ""}`
                 : "-"}
             </span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewClientIp")}
-            </span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewClientIp")}</span>
             <span className="font-mono">{entry.clientIp || "-"}</span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewAlpn")}
-            </span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewAlpn")}</span>
             <span className="font-mono">{entry.alpn || "-"}</span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewReqSize")}
-            </span>
-            <span className="font-mono">
-              {formatByteCount(entry.requestBodySize)}
-            </span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewRespSize")}
-            </span>
-            <span className="font-mono">
-              {formatByteCount(entry.responseBodySize)}
-            </span>
-            <span className="text-[var(--text-muted)]">
-              {t("capture.overviewDuration")}
-            </span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewReqSize")}</span>
+            <span className="font-mono">{formatByteCount(entry.requestBodySize)}</span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewRespSize")}</span>
+            <span className="font-mono">{formatByteCount(entry.responseBodySize)}</span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewDuration")}</span>
             <span className="font-mono">{entry.durationMs} ms</span>
           </div>
         )}
@@ -300,59 +398,55 @@ export function CaptureInspector({
         {tab === "reqHeaders" &&
           renderHeadersTable(entry.requestHeaders, t("capture.noHeaders"))}
 
-        {tab === "respHeaders" &&
-          renderHeadersTable(entry.responseHeaders, t("capture.noHeaders"))}
+        {tab === "respHeaders" && (
+          <div className="space-y-4">
+            {renderHeadersTable(entry.responseHeaders, t("capture.noHeaders"))}
+            {hasTrailers && (
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-sky-600 dark:text-sky-300">
+                  {t("capture.trailers")}
+                </div>
+                {renderHeadersTable(entry.responseTrailers, t("capture.noHeaders"), [
+                  "grpc-status",
+                  "grpc-message",
+                ])}
+              </div>
+            )}
+          </div>
+        )}
 
         {tab === "reqBody" && (
-          <BodyPreview
-            text={reqBodyText}
+          <CaptureBodyView
+            text={entry.decodedRequestBody ?? ""}
+            format={entry.requestBodyFormat}
+            hexDump={entry.requestBodyHex}
             binary={Boolean(entry.requestBinary)}
+            viewMode={viewMode}
             emptyLabel={t("capture.emptyBody")}
             binaryLabel={t("capture.binaryBody")}
           />
         )}
 
         {tab === "respBody" && (
-          <BodyPreview
-            text={respBodyText}
+          <CaptureBodyView
+            text={entry.decodedResponseBody ?? ""}
+            format={entry.responseBodyFormat}
+            hexDump={entry.responseBodyHex}
+            base64={entry.responseBodyBase64}
+            contentType={entry.contentType}
             binary={Boolean(entry.responseBinary)}
+            viewMode={viewMode}
             emptyLabel={t("capture.emptyBody")}
             binaryLabel={t("capture.binaryBody")}
           />
         )}
+
+        {tab === "rawHttp" && (
+          <pre className="whitespace-pre-wrap break-words rounded-xl bg-[var(--glass-subtle)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
+            {rawHttpText}
+          </pre>
+        )}
       </div>
     </div>
-  );
-}
-
-function BodyPreview({
-  text,
-  binary,
-  emptyLabel,
-  binaryLabel,
-}: {
-  text: string;
-  binary: boolean;
-  emptyLabel: string;
-  binaryLabel: string;
-}) {
-  if (binary) {
-    return (
-      <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
-        {binaryLabel}
-      </div>
-    );
-  }
-  if (!text) {
-    return (
-      <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
-        {emptyLabel}
-      </div>
-    );
-  }
-  return (
-    <pre className="whitespace-pre-wrap break-words rounded-xl bg-[var(--glass-subtle)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--text-primary)]">
-      {text}
-    </pre>
   );
 }

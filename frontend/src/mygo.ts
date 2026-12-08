@@ -21,6 +21,25 @@ export interface ActivitySnapshot {
   byPolicy: TrafficBucket[];
 }
 
+/** Config 描述外部 Agent 接入 Kite 的本地服务开关、鉴权 Token 与安全脱敏策略。 */
+export interface AgentConfig {
+  httpEnabled: boolean;
+  httpPort: number;
+  authToken: string;
+  readOnly: boolean;
+  redactHeaders: boolean;
+  maxBodyBytes: number;
+}
+
+/** AgentStatus 聚合本地 Agent 接入配置、HTTP MCP 监听状态、stdio 启动命令与外部客户端 Skill 安装状态。 */
+export interface AgentStatus {
+  config: AgentConfig;
+  httpRunning: boolean;
+  httpEndpoint: string;
+  stdioCommand: string;
+  skillTargets: SkillTarget[];
+}
+
 /** AppState 聚合客户端首屏与全局刷新所需的全部状态快照。 */
 export interface AppState {
   version: string;
@@ -33,12 +52,13 @@ export interface AppState {
   latestUpdate?: UpdateInfo;
 }
 
-/** CaptureFilter 定义按左侧三栏树（进程 / 移动设备 IP / 域名）与关键词组合筛选条件。 */
+/** CaptureFilter 定义按左侧三栏树（进程 / 移动设备 IP / 域名）、多选 ID 列表与关键词组合筛选条件。 */
 export interface CaptureFilter {
   process?: string;
   clientIp?: string;
   domain?: string;
   search?: string;
+  ids?: string[];
   limit?: number;
 }
 
@@ -137,9 +157,11 @@ export interface Entry {
   alpn?: string;
   clientIp?: string;
   processName?: string;
+  processPath?: string;
   processId?: number;
   requestHeaders?: Record<string, string[]>;
   responseHeaders?: Record<string, string[]>;
+  responseTrailers?: Record<string, string[]>;
   requestBody?: string;
   responseBody?: string;
   requestBodySize: number;
@@ -148,6 +170,11 @@ export interface Entry {
   responseBodyTruncated?: boolean;
   decodedRequestBody?: string;
   decodedResponseBody?: string;
+  requestBodyFormat?: string;
+  responseBodyFormat?: string;
+  requestBodyHex?: string;
+  responseBodyHex?: string;
+  responseBodyBase64?: string;
   requestBinary?: boolean;
   responseBinary?: boolean;
   contentType?: string;
@@ -168,6 +195,7 @@ export interface EntrySummary {
   alpn?: string;
   clientIp?: string;
   processName?: string;
+  processPath?: string;
   processId?: number;
   requestBodySize: number;
   responseBodySize: number;
@@ -179,6 +207,7 @@ export interface EntrySummary {
 export interface GroupCount {
   name: string;
   count: number;
+  path?: string;
 }
 
 /** HostEntry 描述单条用户自定义的静态域名到 IP 映射。 */
@@ -203,6 +232,9 @@ export interface ItemStatus {
   sourceKind: string;
 }
 
+/** MCPServer 实现无外部依赖的标准 Model Context Protocol JSON-RPC 2.0 服务端，同时驱动 stdio 与本地 HTTP 传输。 */
+export interface MCPServer {}
+
 /** MITMStatus 聚合本地持久化抓包配置、Root CA 信任状态、运行中 Core 引擎状态与移动端引导服务信息。 */
 export interface MITMStatus {
   enabled: boolean;
@@ -212,6 +244,7 @@ export interface MITMStatus {
   caFingerprint: string;
   caTrusted: boolean;
   scopes: Scope[];
+  rewrites: RewriteRule[];
   captureCount: number;
   onboarding: OnboardingInfo;
 }
@@ -244,6 +277,27 @@ export interface Presets {
   blockQuic: boolean;
   aiProxy: boolean;
   adBlock: boolean;
+}
+
+/** RewriteRule 描述一条 Surge 风格的 HTTP/HTTPS 请求/响应重写规则，持久化在 mitm.json 并下发至 sing-box MITM Filter 链。 */
+export interface RewriteRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** redirect | reject | header | mock | body */
+  type: string;
+  urlRegex: string;
+  methods?: string[];
+  priority?: number;
+  status?: number;
+  target?: string;
+  requestSet?: Record<string, string>;
+  requestRemove?: string[];
+  responseSet?: Record<string, string>;
+  responseRemove?: string[];
+  bodyPattern?: string;
+  bodyReplacement?: string;
+  mockBody?: string;
 }
 
 /** RouteMatchResult 描述单次实时路由匹配与 DNS 解析诊断结果，供前端诊断视图展示。 */
@@ -301,6 +355,7 @@ export interface Settings {
   systemProxyEnabled: boolean;
   allowLan: boolean;
   mixedPort: number;
+  lanIps?: string[];
   mode: string;
   logLevel: string;
   logDir: string;
@@ -308,6 +363,16 @@ export interface Settings {
   version: string;
   autoCheckUpdate: boolean;
   updateIntervalHours: number;
+}
+
+/** SkillTarget 描述单一外部 Agent（如 Claude Code、Codex、Antigravity、Cursor）的 Kite Skill 安装状态。 */
+export interface SkillTarget {
+  id: string;
+  name: string;
+  path: string;
+  detected: boolean;
+  installed: boolean;
+  upToDate: boolean;
 }
 
 /** SubscriptionItem 描述订阅源在界面中的完整视图，聚合持久化元数据与 Draft/Applied 状态。 */
@@ -357,6 +422,15 @@ export interface TrafficBucket {
   connections: number;
 }
 
+/** UpdateAgentConfigRequest 描述设置页 Agent 接入配置的分字段更新请求。 */
+export interface UpdateAgentConfigRequest {
+  httpEnabled?: boolean;
+  httpPort?: number;
+  readOnly?: boolean;
+  redactHeaders?: boolean;
+  maxBodyBytes?: number;
+}
+
 /** UpdateInfo 描述 GitHub Release 最新版本检查结果，供设置页展示升级提示与一键安装。 */
 export interface UpdateInfo {
   currentVersion: string;
@@ -400,6 +474,10 @@ export const KiteService = {
   addCustomRuleSet(cs: CustomRuleSet): Promise<RuleSetState> {
     return call("KiteService.AddCustomRuleSet", cs);
   },
+  /** AddMITMRewrite 新增并持久化一条 HTTP 重写规则；Core 运行中时若已启用则同步热生效。 */
+  addMITMRewrite(rule: RewriteRule): Promise<MITMStatus> {
+    return call("KiteService.AddMITMRewrite", rule);
+  },
   /** AddMITMScope 校验并持久化一条抓包范围；Core 运行中时同步热加载到内存引擎。 */
   addMITMScope(scope: Scope): Promise<MITMStatus> {
     return call("KiteService.AddMITMScope", scope);
@@ -420,7 +498,7 @@ export const KiteService = {
   clearMITMCaptures(): Promise<void> {
     return call("KiteService.ClearMITMCaptures");
   },
-  /** Close 释放应用服务持有的局域网临时端口等资源（如移动端 CA 引导 HTTP 服务）。 */
+  /** Close 释放应用服务持有的局域网临时端口与本地 HTTP MCP 服务等资源。 */
   close(): Promise<void> {
     return call("KiteService.Close");
   },
@@ -444,13 +522,25 @@ export const KiteService = {
   exportMITMHAR(filter: CaptureFilter): Promise<string> {
     return call("KiteService.ExportMITMHAR", filter);
   },
+  /** GetAgentStatus 返回 Agent 接入配置、HTTP MCP 服务态、stdio 命令与各大客户端的 Skill 检测状态。 */
+  getAgentStatus(): Promise<AgentStatus> {
+    return call("KiteService.GetAgentStatus");
+  },
   /** GetDNSConfig 读取已持久化的 Kite 分流 DNS 配置，首次启动时返回默认 DoH 上游配置。 */
   getDNSConfig(): Promise<DnsConfig> {
     return call("KiteService.GetDNSConfig");
   },
+  /** GetLANIPs 返回本机可用的非回环局域网 IPv4 地址列表，便于前端在允许局域网时展示并复制代理地址。 */
+  getLANIPs(): Promise<string[]> {
+    return call("KiteService.GetLANIPs");
+  },
   /** GetMITMCaptureDetail 按条目 ID 读取含解压后明文 Request/Response 的完整抓包记录。 */
   getMITMCaptureDetail(id: string): Promise<Entry> {
     return call("KiteService.GetMITMCaptureDetail", id);
+  },
+  /** GetMITMProcessIcons 根据进程名与可执行路径映射批量解析 macOS 系统应用图标，返回 PNG Data URL 映射。 */
+  getMITMProcessIcons(targets: Record<string, string>): Promise<Record<string, string>> {
+    return call("KiteService.GetMITMProcessIcons", targets);
   },
   /** GetMITMStatus 返回当前 MITM 解密开关、抓包范围、Root CA 信任状态与内存抓包数量。 */
   getMITMStatus(): Promise<MITMStatus> {
@@ -471,6 +561,10 @@ export const KiteService = {
   /** GetState 聚合 Helper 运行态、策略组列表与订阅列表，即使 Helper 未运行也能安全返回本地视图。 */
   getState(): Promise<AppState> {
     return call("KiteService.GetState");
+  },
+  /** InstallAgentSkill 将内置 Kite SKILL.md 安装或更新到目标外部 Agent 目录。 */
+  installAgentSkill(targetID: string): Promise<AgentStatus> {
+    return call("KiteService.InstallAgentSkill", targetID);
   },
   /** InstallHelper 定位打包资源或同目录的 kite-helper 可执行文件并触发系统级特权安装；若安装前 Core 正在运行，等待新 Helper 就绪后自动恢复连接。 */
   installHelper(): Promise<void> {
@@ -495,6 +589,10 @@ export const KiteService = {
   /** MatchRoute 对运行中的 Core 发起实时路由匹配与 DNS 解析诊断，供前端诊断面板展示命中规则与策略链。 */
   matchRoute(target: string, port: number, network: string): Promise<RouteMatchResult> {
     return call("KiteService.MatchRoute", target, port, network);
+  },
+  /** NewMCPServer 构造绑定当前 KiteService 的标准 MCP 服务端，供 kite-cli mcp 与内置 HTTP 服务共用。 */
+  newMCPServer(): Promise<MCPServer | null> {
+    return call("KiteService.NewMCPServer");
   },
   /** NotifyExternalChange 通知外部观察者（如桌面托盘与前端订阅状态刷新）应用状态已由外部进程更新。 */
   notifyExternalChange(): Promise<void> {
@@ -524,6 +622,10 @@ export const KiteService = {
   refreshSubscription(id: string, useProxy: boolean): Promise<SubscriptionItem> {
     return call("KiteService.RefreshSubscription", id, useProxy);
   },
+  /** RemoveMITMRewrite 按 ID 移除 HTTP 重写规则；Core 运行中时同步热卸载。 */
+  removeMITMRewrite(id: string): Promise<MITMStatus> {
+    return call("KiteService.RemoveMITMRewrite", id);
+  },
   /** RemoveMITMScope 移除指定 ID 的抓包范围；Core 运行中时同步热卸载。 */
   removeMITMScope(id: string): Promise<MITMStatus> {
     return call("KiteService.RemoveMITMScope", id);
@@ -535,6 +637,14 @@ export const KiteService = {
   /** ResetRuleConfig 将 Kite 分流规则配置恢复为内置默认值，并在需要时热重载运行中的 Core。 */
   resetRuleConfig(): Promise<RuleConfig> {
     return call("KiteService.ResetRuleConfig");
+  },
+  /** RotateAgentToken 生成新的 HTTP MCP Bearer Token 并立即生效。 */
+  rotateAgentToken(): Promise<AgentStatus> {
+    return call("KiteService.RotateAgentToken");
+  },
+  /** SaveMITMHAR 弹出系统原生保存对话框（默认预填带时间戳的 .har 文件名），并将筛选后的抓包结果写入用户选定路径。 */
+  saveMITMHAR(filter: CaptureFilter): Promise<string> {
+    return call("KiteService.SaveMITMHAR", filter);
   },
   /** SelectOutbound 将指定 Policy Group 切换至目标 Outbound，并刷新托盘选中态。 */
   selectOutbound(group: string, outbound: string): Promise<void> {
@@ -568,6 +678,10 @@ export const KiteService = {
   setTUNEnabled(enabled: boolean): Promise<CoreStatus> {
     return call("KiteService.SetTUNEnabled", enabled);
   },
+  /** StartAgentHTTPAuto 在桌面端就绪后按持久化开关自动启动本地 127.0.0.1 HTTP MCP 服务（CLI 进程不调用）。 */
+  startAgentHTTPAuto(): Promise<void> {
+    return call("KiteService.StartAgentHTTPAuto");
+  },
   /** StartCore 使用当前已生效的 Applied Profile 启动 Core，并同步恢复持久化的 Outbound Mode。 */
   startCore(): Promise<CoreStatus> {
     return call("KiteService.StartCore");
@@ -596,6 +710,10 @@ export const KiteService = {
   syncRuleSets(): Promise<RuleSetSyncSummary> {
     return call("KiteService.SyncRuleSets");
   },
+  /** ToggleMITMRewrite 切换指定 ID 重写规则的启用态并热同步运行中的 Core。 */
+  toggleMITMRewrite(id: string, enabled: boolean): Promise<MITMStatus> {
+    return call("KiteService.ToggleMITMRewrite", id, enabled);
+  },
   /** URLTestGroup 对目标 Policy Group 内所有节点执行延迟测速，返回节点到毫秒延迟的映射。 */
   urlTestGroup(group: string): Promise<Record<string, number>> {
     return call("KiteService.URLTestGroup", group);
@@ -604,13 +722,25 @@ export const KiteService = {
   urlTestOutbound(outbound: string): Promise<number> {
     return call("KiteService.URLTestOutbound", outbound);
   },
+  /** UninstallAgentSkill 从目标外部 Agent 目录移除 Kite SKILL.md。 */
+  uninstallAgentSkill(targetID: string): Promise<AgentStatus> {
+    return call("KiteService.UninstallAgentSkill", targetID);
+  },
   /** UninstallHelper 触发系统级特权 Helper 卸载流程，并刷新当前运行态。 */
   uninstallHelper(): Promise<void> {
     return call("KiteService.UninstallHelper");
   },
+  /** UpdateAgentConfig 校验并持久化 Agent 配置，同时按开关与端口热启停本地 HTTP MCP 服务。 */
+  updateAgentConfig(req: UpdateAgentConfigRequest): Promise<AgentStatus> {
+    return call("KiteService.UpdateAgentConfig", req);
+  },
   /** UpdateDNSConfig 校验并持久化 Kite 分流 DNS 配置；若 Core 运行中且当前激活订阅启用了 Kite 规则，则自动热重载生效。 */
   updateDNSConfig(cfg: DnsConfig): Promise<DnsConfig> {
     return call("KiteService.UpdateDNSConfig", cfg);
+  },
+  /** UpdateMITMRewrite 校验并更新现有 HTTP 重写规则；Core 运行中时同步热更新或卸载。 */
+  updateMITMRewrite(rule: RewriteRule): Promise<MITMStatus> {
+    return call("KiteService.UpdateMITMRewrite", rule);
   },
   /** UpdateRuleConfig 校验并持久化 Kite 分流规则配置；若 Core 运行中且当前激活订阅启用了 Kite 规则，则自动热重载生效。 */
   updateRuleConfig(cfg: RuleConfig): Promise<RuleConfig> {

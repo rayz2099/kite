@@ -367,6 +367,14 @@ func (f *fakeHelperHandler) MITMExportEntries(_ context.Context, _ mitm.CaptureF
 	return append([]mitm.Entry(nil), f.mitmEntries...), nil
 }
 
+func (f *fakeHelperHandler) UpsertMITMRewrite(_ context.Context, _ mitm.RewriteRule) error {
+	return nil
+}
+
+func (f *fakeHelperHandler) RemoveMITMRewrite(_ context.Context, _ ipc.MITMRemoveRewriteRequest) error {
+	return nil
+}
+
 func configHasTUN(raw []byte) bool {
 	var doc struct {
 		Inbounds []map[string]any `json:"inbounds"`
@@ -393,6 +401,11 @@ type fakeDesktopRuntime struct {
 	pickedFilePath string
 	pickFileErr    error
 	pickFileCalls  int
+	saveFilePath   string
+	saveFileErr    error
+	saveFileCalls  int
+	lastSaveTitle  string
+	lastSaveName   string
 	quitCalls      int
 }
 
@@ -437,6 +450,18 @@ func (f *fakeDesktopRuntime) PickSubscriptionFile(_ context.Context) (string, er
 		return "", f.pickFileErr
 	}
 	return f.pickedFilePath, nil
+}
+
+func (f *fakeDesktopRuntime) SaveFile(_ context.Context, title, defaultName, _ string, _ []string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saveFileCalls++
+	f.lastSaveTitle = title
+	f.lastSaveName = defaultName
+	if f.saveFileErr != nil {
+		return "", f.saveFileErr
+	}
+	return f.saveFilePath, nil
 }
 
 func (f *fakeDesktopRuntime) Quit() {
