@@ -42,6 +42,9 @@ English | [简体中文](./README.zh-CN.md)
 - **Cross-Platform Installers, SHA-256 Auto-Updater & Diagnostics**
   Ships native installers for macOS (`.dmg`), Windows (NSIS `-setup.exe`), and Linux (`.deb` / `.rpm`), with scheduled and manual in-app auto-updates verified by SHA-256 via GitHub Releases Atom feeds and structured file logging for diagnostics.
 
+- **HTTPS/HTTP MITM Capture, HTTP Rewrite & AI Agent Access (MCP + Skill)**
+  Built-in Root CA trust onboarding, real-time plaintext HTTP(S)/gRPC capture with automatic decompression and wire-level Protobuf decoding, multi-select HAR/cURL export, and Surge-style HTTP Rewrite rules (`redirect` / `reject` / `header` / `mock` / `body`). Exposes dual-mode MCP (`stdio` + local `127.0.0.1` Streamable HTTP) and an Agent Skill with full **Kite + [Pinky](https://github.com/DIYgod/pinky)** real mobile app capture workflow.
+
 ---
 
 ## CLI Control
@@ -70,11 +73,54 @@ kite dns get | set --strategy prefer_ipv4
 kite ruleset list | sync
 
 # Machine-readable JSON output, logs, updates & shell completions
+kite mitm status | on | off | captures | clear
+kite mcp                        # stdio MCP server
+kite skill status | install all
 kite status -o json
 kite logs --source helper --limit 100
 kite update check | install
 kite completion fish | source   # also supports zsh and bash
 ```
+
+---
+
+## AI Agent Integration (MCP & Skill)
+
+Kite can be controlled directly by **Claude Code**, **Codex CLI**, **Antigravity**, and **Cursor** via MCP and Agent Skill—for example, toggling MITM capture, injecting temporary mock/rewrite rules, diagnosing routing, or pairing with **[Pinky](https://github.com/DIYgod/pinky)** (`phone_*`) to drive and capture a real iOS/Android app.
+
+### Option 1: Install via `bunx` / `npx`
+
+```bash
+bunx skills add rayz2099/kite
+# or
+npx skills add rayz2099/kite
+```
+
+### Option 2: Just Ask Your Agent
+
+Paste this one-liner to your coding agent:
+
+> Install the Kite MCP server (`kite-cli mcp`) and the Kite Skill from https://github.com/rayz2099/kite, then verify with `kite_status`.
+
+### Option 3: One-Click in Kite Settings (or CLI)
+
+Open **Settings -> Agent Access (MCP & Skill)** to:
+
+- Toggle **Local HTTP MCP Server** (`127.0.0.1:18923/mcp` with auto-generated Bearer Token), **Read-Only Policy**, **Sensitive Header Redaction** (`Cookie` / `Authorization`), and **Max Body Bytes**.
+- Copy ready-to-paste `stdio` or `http` MCP JSON snippets:
+
+```json
+{
+  "mcpServers": {
+    "kite": {
+      "command": "kite-cli",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+- One-click install/update the Skill into detected clients (or via CLI: `kite skill install claude|codex|antigravity|cursor|all`).
 
 ---
 
@@ -170,11 +216,14 @@ just build
 │   ├── cli/               # Cobra CLI commands, formatters & tests
 │   ├── desktop/           # mygo system tray & native desktop adapters
 │   ├── core/              # Embedded sing-box lifecycle & dynamic interface routing
+│   ├── agent/             # Dual-mode MCP server (stdio + HTTP), policy & embedded SKILL.md
+│   ├── mitm/              # Root CA, capture ring buffer, HTTP rewrite & gRPC/Protobuf decode
 │   ├── helper/            # Helper installation, management & IPC server
 │   ├── ipc/               # Local IPC protocol & transport
 │   ├── profile/           # Profile storage, Draft/Apply state & local overrides
 │   └── subscription/      # Pure-Go subscription fetcher & parser
 ├── frontend/              # React 19 + TypeScript + Tailwind CSS v4 UI
+├── skills/kite/           # Standard Agent Skill path (`bunx skills add rayz2099/kite`)
 ├── resources/             # App icon, tray icon & embedded assets
 └── third_party/sing-box/  # Embedded sing-box core (Git submodule)
 ```

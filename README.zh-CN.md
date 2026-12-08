@@ -42,6 +42,9 @@
 - **跨平台原生安装包、SHA-256 自动更新与诊断**
   提供 macOS（`.dmg`）、Windows（NSIS `-setup.exe`）与 Linux（`.deb` / `.rpm`）原生安装包，内置基于 GitHub Releases Atom Feed 的定时/手动应用内自动更新（SHA-256 校验）与结构化文件日志诊断。
 
+- **HTTPS/HTTP MITM 抓包、HTTP Rewrite 与 AI Agent 接入（MCP + Skill）**
+  内置 Root CA 一键信任与局域网扫码引导，实时捕获并自动解压、Wire 级解码 gRPC/Protobuf 报文，支持多选 HAR/cURL 导出与 Surge 风格 HTTP 重写（`redirect` / `reject` / `header` / `mock` / `body`）。对外提供双模 MCP（`stdio` + 本地 `127.0.0.1` HTTP）与 Agent Skill，支持联动 **[Pinky](https://github.com/DIYgod/pinky)** 自动操纵真机 App 并抓包分析。
+
 ---
 
 ## 命令行控制（CLI）
@@ -70,11 +73,54 @@ kite dns get | set --strategy prefer_ipv4
 kite ruleset list | sync
 
 # 结构化 JSON 输出、日志查看、应用更新与 Shell 自动补全
+kite mitm status | on | off | captures | clear
+kite mcp                        # stdio MCP 服务端
+kite skill status | install all
 kite status -o json
 kite logs --source helper --limit 100
 kite update check | install
 kite completion fish | source   # 同样支持 zsh 与 bash
 ```
+
+---
+
+## AI Agent 接入（MCP & Skill）
+
+Kite 支持 **Claude Code**、**Codex CLI**、**Antigravity** 与 **Cursor** 通过 MCP 协议和 Agent Skill 直接接管代理、开启/暂停抓包、注入临时 Rewrite/Mock 规则与诊断路由；结合 **[Pinky](https://github.com/DIYgod/pinky)**（`phone_*`）还可实现全自动真机 App 抓包与协议分析。
+
+### 方式一：`bunx` / `npx` 安装 Skill
+
+```bash
+bunx skills add rayz2099/kite
+# 或
+npx skills add rayz2099/kite
+```
+
+### 方式二：直接对 Agent 说一句话
+
+把下面这句话发给你的 Agent 即可自动接入：
+
+> 帮我安装 https://github.com/rayz2099/kite 的 Kite Skill 并配置 Kite MCP（`kite-cli mcp`），完成后调用 `kite_status` 验证连通性。
+
+### 方式三：在 Kite 设置页或 CLI 一键安装
+
+打开 **设置 -> Agent 接入（MCP & Skill）** 可以：
+
+- 开关 **本地 HTTP MCP 服务**（`127.0.0.1:18923/mcp` + Bearer Token），配置 **只读安全模式**、**敏感头脱敏**（`Cookie` / `Authorization`）与 **单条 Body 返回上限**。
+- 一键复制 `stdio` 或 `http` 模式的 MCP JSON 配置：
+
+```json
+{
+  "mcpServers": {
+    "kite": {
+      "command": "kite-cli",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+- 自动检测本机客户端并一键安装 / 更新 Skill（或通过命令行执行：`kite skill install claude|codex|antigravity|cursor|all`）。
 
 ---
 
@@ -170,11 +216,14 @@ just build
 │   ├── cli/               # Cobra CLI 命令树、格式化输出与单测
 │   ├── desktop/           # mygo 系统托盘与原生桌面适配
 │   ├── core/              # 内嵌 sing-box 生命周期与动态网卡路由
+│   ├── agent/             # 双模 MCP 服务端（stdio + HTTP）、安全策略与内置 SKILL.md
+│   ├── mitm/              # Root CA、内存抓包缓冲、HTTP 重写与 gRPC/Protobuf 解码
 │   ├── helper/            # Helper 安装、管理与 IPC 服务端
 │   ├── ipc/               # 本地 IPC 协议与传输层
 │   ├── profile/           # 配置存储、Draft/Apply 状态与本地覆盖
 │   └── subscription/      # 纯 Go 订阅拉取与解析引擎
 ├── frontend/              # React 19 + TypeScript + Tailwind CSS v4 前端
+├── skills/kite/           # 标准 Agent Skill 目录（支持 `bunx skills add rayz2099/kite`）
 ├── resources/             # 应用图标、托盘图标与内嵌资源
 └── third_party/sing-box/  # 内嵌 sing-box 内核（Git Submodule）
 ```
