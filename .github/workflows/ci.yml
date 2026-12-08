@@ -45,9 +45,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run Go vet (GUI & internal packages)
+      - name: Run Go vet (GUI, CLI & internal packages)
         run: |
-          go vet ./cmd/kite ./internal/ipc/... ./internal/helper/... ./internal/subscription/... ./internal/profile/... ./internal/app/... ./internal/logging/...
+          go vet ./cmd/kite ./cmd/kite-cli ./internal/ipc/... ./internal/helper/... ./internal/subscription/... ./internal/profile/... ./internal/rule/... ./internal/dns/... ./internal/ruleset/... ./internal/mitm/... ./internal/agent/... ./internal/logging/... ./internal/app/... ./internal/desktop/... ./internal/cli/...
 
       - name: Run Go vet (Helper & sing-box core)
         env:
@@ -55,9 +55,9 @@ jobs:
         run: |
           go vet -tags "${SINGBOX_TAGS}" ./cmd/kite-helper ./internal/core/...
 
-      - name: Run Go tests with race detector (GUI & internal packages)
+      - name: Run Go tests with race detector (GUI, CLI & internal packages)
         run: |
-          go test -race -count=1 ./internal/ipc/... ./internal/helper/... ./internal/subscription/... ./internal/profile/... ./internal/app/... ./internal/logging/...
+          go test -race -count=1 ./internal/ipc/... ./internal/helper/... ./internal/subscription/... ./internal/profile/... ./internal/rule/... ./internal/dns/... ./internal/ruleset/... ./internal/mitm/... ./internal/agent/... ./internal/logging/... ./internal/app/... ./internal/desktop/... ./internal/cli/...
 
       - name: Run Go tests with race detector (sing-box core)
         env:
@@ -65,8 +65,9 @@ jobs:
         run: |
           go test -race -count=1 -ldflags="${SINGBOX_LDFLAGS}" -tags "${SINGBOX_TAGS}" ./internal/core/...
 
-      - name: Verify builds (kite + kite-helper)
+      - name: Verify builds (kite + kite-cli + kite-helper)
         run: |
           mkdir -p build
           CGO_ENABLED=0 GOEXPERIMENT=nojsonv2 go build -trimpath -ldflags="-s -w ${SINGBOX_LDFLAGS}" -tags "${SINGBOX_TAGS}" -o build/kite-helper ./cmd/kite-helper
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o build/kite ./cmd/kite
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o build/kite-cli ./cmd/kite-cli
