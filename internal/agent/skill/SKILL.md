@@ -7,6 +7,8 @@ description: Control Kite desktop proxy, routing rules, MITM HTTPS/HTTP/gRPC cap
 
 Kite exposes its local proxy engine, routing diagnosis, HTTPS/HTTP/gRPC MITM capture buffer, and Surge-style HTTP Rewrite rules through `kite_*` MCP tools. Use this skill whenever you need to inspect HTTP(S)/gRPC traffic, inject rewrite/mock rules, switch proxy modes/nodes, diagnose why a domain routed a certain way, or capture a mobile app's traffic together with Pinky (`phone_*`).
 
+> **macOS CLI note**: If `kite` or `kite-cli` is not in `PATH`, invoke `/Applications/Kite.app/Contents/MacOS/Kite` directly (it supports the same CLI subcommands, including `mcp`, `mitm`, `status`, and `skill`).
+
 ## 1. Core Capabilities (`kite_*`)
 
 - **Proxy & Status**: `kite_status`, `kite_core_toggle`, `kite_mode_set` (`rule` / `global` / `direct`), `kite_allow_lan_set`, `kite_activity`
@@ -29,33 +31,38 @@ Follow this sequence to answer questions or verify API behavior cleanly without 
    - Call `kite_mitm_toggle { enabled: true }` (and `kite_mitm_pause { paused: false }` if paused).
 4. **Trigger & Inspect**:
    - Trigger the target request (via terminal command, browser, or Pinky).
+   - Once the target interactions complete, call `kite_mitm_pause { paused: true }` to freeze the capture window before reading entries so background desktop traffic does not evict or clutter results.
    - Call `kite_mitm_captures` filtered by `domain`, `process`, `clientIp`, or `search` to find entry IDs.
    - Call `kite_mitm_detail { id }` to read headers, trailers (`responseTrailers`, e.g. `grpc-status`), and decoded request/response bodies (JSON, gRPC-Protobuf decoded wire text, or hex).
 5. **Clean Up & Answer**:
-   - When finished, pause or disable MITM capture (`kite_mitm_toggle { enabled: false }` or `kite_mitm_pause { paused: true }`) and remove temporary mock/rewrite rules if the user did not ask to keep them.
+   - Disable MITM capture (`kite_mitm_toggle { enabled: false }`), restore `kite_mitm_pause { paused: false }`, and remove temporary mock/rewrite/scope rules unless the user asked to keep them.
    - Summarize findings directly with exact endpoints, status codes, and decoded fields.
 
 ## 3. Mobile App Capture with Pinky (`kite` + `phone_*`)
 
-When asked to inspect, debug, or reverse-engineer a real iOS/Android app's traffic using Pinky:
+When asked to inspect, debug, or audit a real iOS/Android app's traffic using Pinky:
 
 1. **Enable LAN Proxy & Onboarding in Kite**:
    - Call `kite_status`. If `allowLan` is `false`, call `kite_allow_lan_set { enabled: true }` so the phone on the same Wi-Fi can reach Kite's `mixedPort`.
-   - Call `kite_mitm_status` to check `onboarding`. If the phone does not yet trust Kite Root CA or needs proxy parameters, call `kite_mitm_onboarding { action: "start" }` and share `certUrl` / `mobileConfigUrl` and `proxyHost:proxyPort` (`lanIps`) with the user (only the user configures Wi-Fi proxy or trusts an iOS Root CA on their physical device unless Pinky opens Wi-Fi settings).
+   - Call `kite_mitm_status`. If the phone does not yet trust Kite Root CA or needs proxy parameters, call `kite_mitm_onboarding { action: "start" }` and share `certUrl` / `mobileConfigUrl` and `proxyHost:proxyPort` (`lanIps`) with the user (the user installs the profile and enables full Root CA trust on the physical device).
 2. **Confirm Phone Proxy & Scope**:
-   - Optionally check existing captures or ask for the phone's Wi-Fi IP and add a client IP scope (`kite_mitm_scope_add { id: "mobile-device", client_ip: ["<phone-ip>"] }`) or domain filter so desktop browser traffic does not clutter the mobile capture.
-   - Clear buffer (`kite_mitm_clear`) and enable capture (`kite_mitm_toggle { enabled: true }`).
-3. **Drive the App with Pinky**:
-   - Connect with `phone_connect { task: "Capture traffic for <App>" }` (remember Pinky's consent, privacy, and payment rules!).
-   - Launch and operate the target app (`phone_launch`, `phone_tap`, `phone_swipe`, `phone_type`) until the target screen or API call fires.
-   - Note timestamps or screen steps so you can correlate UI actions with captured requests.
-4. **Analyze Mobile Traffic in Kite**:
-   - Call `kite_mitm_captures` filtered by `clientIp` (non-loopback LAN IP) or `domain`.
-   - Call `kite_mitm_detail { id }` for relevant endpoints. Remember Kite automatically decodes gzip/br/zstd, gRPC frames, and wire-level Protobuf without `.proto` schemas, and preserves HTTP/2 `responseTrailers`.
-   - If TLS fails or a request only shows CONNECT/TLS bypass warning, check for certificate pinning in the app or untrusted CA on the phone; inform the user accurately instead of guessing encrypted payloads.
-5. **Tear Down**:
-   - Call `kite_mitm_toggle { enabled: false }` (and `kite_mitm_onboarding { action: "stop" }` if started).
-   - Call `phone_release { outcome: "done", summary: "..." }`.
+   - Clear buffer (`kite_mitm_clear`), ensure unpaused (`kite_mitm_pause { paused: false }`), and enable capture (`kite_mitm_toggle { enabled: true }`).
+   - Once the phone's Wi-Fi IP appears in `groups.devices` (exclude loopback and virtual TUN IPs like `198.18.0.1`), you can narrow scope with `kite_mitm_scope_add { id: "mobile-device", client_ip: ["<phone-ip>"] }` so desktop traffic does not crowd the buffer.
+3. **Verify Trust Before Deep UI Walkthrough**:
+   - Connect with `phone_connect { task: "Capture traffic for <App>" }` (follow all Pinky consent, privacy, and payment rules).
+   - Trigger one screen refresh or launch the target app, then immediately spot-check `kite_mitm_captures { clientIp: "<phone-ip>" }`.
+   - **Distinguish untrusted CA vs. certificate pinning early**: if unrelated/system HTTPS hosts (such as `icloud.com` or `weatherkit.apple.com`) also show `mitm client handshake: EOF`, **stop the walkthrough immediately** — the phone has not enabled full trust for Kite's Root CA yet. Start onboarding and ask the user to trust the CA first. Suspect app-level certificate pinning only when other HTTPS hosts on the same phone decrypt to HTTP `200` while the target app's host alone fails TLS handshake.
+4. **Bypass Stale App Cache During Capture**:
+   - Prefer cold-launching the target app (`phone_app { action: "stop", app: "..." }` then `phone_launch`) when permitted so startup and feed requests fire cleanly.
+   - If Pinky runs in `read_only` mode or the build refuses force-stop, switch tabs, pull to refresh, paginate to page 2+, and open uncached detail views to force fresh API calls.
+5. **Trace Direct CDN Hits AND Upstream API Payloads**:
+   - Pause capture (`kite_mitm_pause { paused: true }`) as soon as actions finish, then inspect entries for the phone's `clientIp`.
+   - Check direct requests to target domains (`kite_mitm_captures { clientIp, domain }`).
+   - **Always inspect the app's own API responses as well**: even when image/media CDN requests are cached, blocked, or fail UI rendering, the app's own JSON/Protobuf API endpoints often reveal the exact fields (`smallUrl`, `bigUrl`, `cover`, `figureUrl`, etc.) returning third-party CDN URLs.
+   - Remember Kite automatically decodes gzip/br/zstd, gRPC frames, and wire-level Protobuf without `.proto` schemas, and preserves HTTP/2 `responseTrailers`.
+6. **Sanitized Export & Tear Down**:
+   - When exporting HAR (`kite_mitm_export_har`), filter strictly by exact `ids` or `domain` + `clientIp` so unrelated desktop traffic is excluded; before sharing any `.har` externally, scrub `cookies: []` and strip `Cookie`, `Set-Cookie`, `Authorization`, and token headers.
+   - Disable MITM (`kite_mitm_toggle { enabled: false }`), restore `kite_mitm_pause { paused: false }`, stop onboarding if started, and call `phone_release { outcome: "done", summary: "..." }`.
 
 ## 4. Safety & Policy Rules
 
