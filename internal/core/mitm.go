@@ -37,6 +37,9 @@ func (m *Manager) startMITMCaptureLocked(coreCtx context.Context) {
 				if !ok {
 					return
 				}
+				if !engine.Enabled() {
+					continue
+				}
 				m.mitmBuf.Record(mapMITMEvent(ev))
 			}
 		}

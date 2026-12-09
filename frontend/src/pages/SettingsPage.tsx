@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -23,10 +24,12 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
   Terminal,
   Trash2,
   Wifi,
+  Wrench,
   Zap,
 } from "lucide-react";
 import type {
@@ -81,6 +84,19 @@ const LOG_LEVELS: Array<{ value: LogLevel; labelKey: MessageKey }> = [
 
 const UPDATE_INTERVAL_OPTIONS = [1, 6, 12, 24] as const;
 
+type SettingsTab = "general" | "proxy" | "agent" | "service";
+
+const SETTINGS_TABS: Array<{
+  id: SettingsTab;
+  labelKey: MessageKey;
+  icon: typeof Monitor;
+}> = [
+  { id: "general", labelKey: "settings.tabGeneral", icon: SlidersHorizontal },
+  { id: "proxy", labelKey: "settings.tabProxy", icon: Network },
+  { id: "agent", labelKey: "settings.tabAgent", icon: Bot },
+  { id: "service", labelKey: "settings.tabService", icon: Wrench },
+];
+
 /** 设置页：采用 macOS System Settings 四分组毛玻璃卡片，图标优先且零冗长文案。 */
 export function SettingsPage({
   settings,
@@ -110,6 +126,7 @@ export function SettingsPage({
   const [helperHighlighted, setHelperHighlighted] = useState(false);
   const [lanIps, setLanIps] = useState<string[]>(settings.lanIps ?? []);
   const [copiedLanAddr, setCopiedLanAddr] = useState(false);
+  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const helperRowRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -146,16 +163,19 @@ export function SettingsPage({
     });
   }
 
-  /** 收到引导信号后平滑滚动到后台服务行并施加 2 秒高亮，便于用户直接点击安装。 */
+  /** 收到引导信号后自动切至服务 Tab，平滑滚动到后台服务行并施加 2 秒高亮。 */
   useEffect(() => {
     if (!highlightHelper) {
       return;
     }
+    setActiveTab("service");
     setHelperHighlighted(true);
     const frameId = requestAnimationFrame(() => {
-      helperRowRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
+      requestAnimationFrame(() => {
+        helperRowRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
       });
     });
     const timerId = window.setTimeout(() => {
@@ -221,11 +241,40 @@ export function SettingsPage({
 
   return (
     <div className="space-y-5">
-      <header>
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="page-title">{t("settings.title")}</h1>
+
+        <div
+          role="tablist"
+          aria-label={t("settings.title")}
+          className="glass-well inline-flex flex-wrap items-center gap-0.5 rounded-2xl p-1"
+        >
+          {SETTINGS_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveTab(tab.id)}
+                className={`tactile inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                  selected
+                    ? "glass-pill text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t(tab.labelKey)}</span>
+              </button>
+            );
+          })}
+        </div>
       </header>
 
-      {/* 1. 外观与语言 */}
+      {/* 1. 外观与语言（通用 Tab） */}
+      {activeTab === "general" && (
       <section className="space-y-2">
         <h2 className="meta-label px-1">{t("settings.groupAppearance")}</h2>
         <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
@@ -289,8 +338,10 @@ export function SettingsPage({
           </div>
         </div>
       </section>
+      )}
 
       {/* 2. 代理接管（本地优先覆盖订阅模板） */}
+      {activeTab === "proxy" && (
       <section className="space-y-2">
         <h2 className="meta-label px-1">{t("settings.groupProxy")}</h2>
         <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
@@ -400,8 +451,10 @@ export function SettingsPage({
           </div>
         </div>
       </section>
+      )}
 
-      {/* 3. 系统 */}
+      {/* 3. 系统（属于通用 Tab） */}
+      {activeTab === "general" && (
       <section className="space-y-2">
         <h2 className="meta-label px-1">{t("settings.groupSystem")}</h2>
         <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
@@ -451,8 +504,13 @@ export function SettingsPage({
           </div>
         </div>
       </section>
+      )}
 
-      {/* 4. 服务与诊断 */}
+      {/* 4. Agent 接入（MCP & Skill，置于服务与自动更新之前） */}
+      {activeTab === "agent" && <AgentSettingsSection />}
+
+      {/* 5. 服务、日志与自动更新 */}
+      {activeTab === "service" && (
       <section className="space-y-2">
         <h2 className="meta-label px-1">{t("settings.groupDiagnostics")}</h2>
         <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
@@ -782,9 +840,7 @@ export function SettingsPage({
           </div>
         </div>
       </section>
-
-      {/* 5. Agent 接入（MCP & Skill） */}
-      <AgentSettingsSection />
+      )}
     </div>
   );
 }

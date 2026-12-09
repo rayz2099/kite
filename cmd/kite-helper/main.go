@@ -15,7 +15,7 @@ import (
 	"github.com/rayz2099/kite/internal/mitm"
 )
 
-var defaultHelperVersion = "0.0.9"
+var defaultHelperVersion = "0.0.10"
 
 // coreAdapter 将 core.Manager 适配为 helper.CoreController，使 helper 与 sing-box 构建标签完全隔离。
 type coreAdapter struct {

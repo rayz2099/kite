@@ -240,6 +240,10 @@ export const zh: Messages = {
   "settings.showTraySpeed": "菜单栏网速",
 
   "settings.groupDiagnostics": "服务与诊断",
+  "settings.tabGeneral": "通用",
+  "settings.tabProxy": "代理",
+  "settings.tabAgent": "Agent",
+  "settings.tabService": "服务与更新",
   "settings.groupAgent": "Agent 接入（MCP & Skill）",
   "agent.httpMcp": "本地 HTTP MCP 服务",
   "agent.httpPort": "MCP 端口",

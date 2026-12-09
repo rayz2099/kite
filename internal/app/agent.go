@@ -192,13 +192,18 @@ func (s *KiteService) buildAgentStatus(cfg agent.Config) AgentStatus {
 }
 
 func resolveCLIStdioCommand() string {
-	if found, err := exec.LookPath("kite-cli"); err == nil && found != "" {
-		return found
+	for _, bin := range []string{"kite-cli", "kite"} {
+		if found, err := exec.LookPath(bin); err == nil && found != "" {
+			return found
+		}
 	}
-	if execPath, err := os.Executable(); err == nil {
+	if execPath, err := os.Executable(); err == nil && execPath != "" {
 		sibling := filepath.Join(filepath.Dir(execPath), "kite-cli")
 		if info, statErr := os.Stat(sibling); statErr == nil && !info.IsDir() {
 			return sibling
+		}
+		if strings.HasSuffix(execPath, "/Contents/MacOS/Kite") {
+			return execPath
 		}
 	}
 	return "kite-cli"

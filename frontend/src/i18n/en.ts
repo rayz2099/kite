@@ -238,6 +238,10 @@ export const en = {
   "settings.showTraySpeed": "Menu Bar Speed",
 
   "settings.groupDiagnostics": "Helper & Diagnostics",
+  "settings.tabGeneral": "General",
+  "settings.tabProxy": "Proxy",
+  "settings.tabAgent": "Agent",
+  "settings.tabService": "Service & Updates",
   "settings.groupAgent": "Agent Access (MCP & Skill)",
   "agent.httpMcp": "Local HTTP MCP Server",
   "agent.httpPort": "MCP Port",
