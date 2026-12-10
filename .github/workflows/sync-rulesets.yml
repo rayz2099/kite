@@ -27,7 +27,7 @@ jobs:
           # 与 sub-converter/bin/upload-singbox-rule-set.sh 保持完全一致的上游来源
           ITEMS=(
             "geoip-cn|geoip-cn.srs|binary|https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
-            "geosite-cn|geosite-geolocation-cn.srs|binary|https://raw.githubusercontent.com/xmdhs/sing-geosite/rule-set-Loyalsoldier/geosite-geolocation-cn.srs"
+            "geosite-cn|geosite-geolocation-cn.srs|binary|https://raw.githubusercontent.com/xmdhs/sing-geosite/rule-set-Loyalsoldier/geosite-cn.srs"
             "ad-block|adblock_reject.srs|binary|https://raw.githubusercontent.com/REIJI007/AdBlock_Rule_For_Sing-box/main/adblock_reject.srs"
             "chrome-doh|chrome-doh.json|source|https://gist.githubusercontent.com/xmdhs/71fc5ff6ef29f5ecaf2c52b8de5c3172/raw/chrome-doh.json"
           )
