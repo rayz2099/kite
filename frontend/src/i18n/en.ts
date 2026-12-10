@@ -232,6 +232,17 @@ export const en = {
   "settings.copyLanAddr": "Copy LAN Proxy Address",
   "settings.mixedPort": "Mixed Port",
 
+  "settings.vpnCompatTitle": "VPN Compatibility / Bypass Private TUN",
+  "settings.vpnCompatDesc": "Automatically exclude private CIDRs and common enterprise VPN processes (eTrust, Sangfor, GlobalProtect) from TUN hijacking.",
+  "settings.vpnCompatAdvanced": "Advanced Customization",
+  "settings.vpnExcludeCidrs": "Custom Excluded CIDRs / IPs",
+  "settings.vpnExcludeCidrsHint": "Accepts CIDR or bare IP (e.g. 10.252.2.2), auto-normalized to /32 or /128.",
+  "settings.vpnInternalDomains": "Internal Direct Domains",
+  "settings.vpnInternalDomainsHint": "Resolved via system DNS and routed direct (e.g. internal.corp, *.oa.company).",
+  "settings.vpnBypassProcesses": "Extra Bypass Processes",
+  "settings.vpnBypassProcessesHint": "Additional VPN or client process names routed direct (e.g. SdpServ.exe).",
+  "settings.vpnAddPlaceholder": "Press Enter to add",
+
   "settings.groupSystem": "System",
   "settings.launchAtLogin": "Launch at Login",
   "settings.autoStartProxy": "Auto-start Proxy",

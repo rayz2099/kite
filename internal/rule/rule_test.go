@@ -431,6 +431,33 @@ func TestBuildRoutePriorityAndPlatforms(t *testing.T) {
 			t.Fatalf("expected macOS Tailscale process names")
 		}
 	})
+
+	t.Run("vpn compat adds enterprise VPN processes and internal domain direct rules", func(t *testing.T) {
+		t.Parallel()
+
+		route := BuildRoute(BuildOptions{
+			Platform:           "windows",
+			VPNCompat:          true,
+			VPNInternalDomains: []string{"oa.corp", "git.internal"},
+			VPNBypassProcesses: []string{"CustomVPN.exe"},
+			Config:             DefaultConfig(),
+		})
+		rules := route["rules"].([]map[string]any)
+
+		if idx := findRuleIndex(rules, func(r map[string]any) bool {
+			procs, _ := r["process_name"].([]string)
+			return r["outbound"] == "direct-out" && slices.Contains(procs, "SdpServ.exe") && slices.Contains(procs, "CustomVPN.exe")
+		}); idx == -1 {
+			t.Fatalf("expected windows enterprise VPN process direct rule including SdpServ.exe and CustomVPN.exe")
+		}
+
+		if idx := findRuleIndex(rules, func(r map[string]any) bool {
+			suffixes, _ := r["domain_suffix"].([]string)
+			return r["outbound"] == "direct-out" && slices.Equal(suffixes, []string{"oa.corp", "git.internal"})
+		}); idx == -1 {
+			t.Fatalf("expected internal domain suffix direct rule")
+		}
+	})
 }
 
 func findRuleIndex(rules []map[string]any, match func(map[string]any) bool) int {

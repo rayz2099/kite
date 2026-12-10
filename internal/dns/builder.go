@@ -42,11 +42,12 @@ var (
 
 // BuildOptions 提供生成 sing-box 1.14+ dns 对象所需的配置与分流联动开关。
 type BuildOptions struct {
-	Config          Config
-	CNDirect        bool
-	AIProxy         bool
-	PrivateDirect   bool
-	AIProxySuffixes []string
+	Config                 Config
+	CNDirect               bool
+	AIProxy                bool
+	PrivateDirect          bool
+	AIProxySuffixes        []string
+	InternalDomainSuffixes []string
 }
 
 // BuildDNS 生成兼容 sing-box 1.14+ 的分流 DNS 配置，规避已废弃字段与代理拨号引导死锁。
@@ -106,6 +107,14 @@ func BuildDNS(opts BuildOptions) map[string]any {
 				"server":        ServerTagSystem,
 			},
 		)
+	}
+
+	// 3.5 企业内网域名后缀强制走系统 DNS，保障通过企业 VPN 隧道下发的内部 DNS 解析。
+	if len(opts.InternalDomainSuffixes) > 0 {
+		rules = append(rules, map[string]any{
+			"domain_suffix": slices.Clone(opts.InternalDomainSuffixes),
+			"server":        ServerTagSystem,
+		})
 	}
 
 	// 4. Clash 模式显式切分直连与全局解析上游。

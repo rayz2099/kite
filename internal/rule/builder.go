@@ -13,11 +13,14 @@ type CustomRuleSetRef struct {
 
 // BuildOptions 提供生成 sing-box 1.14+ route 对象所需的运行环境与规则集输入。
 type BuildOptions struct {
-	Platform          string
-	TUNEnabled        bool
-	Config            Config
-	RuleSets          []map[string]any
-	CustomRuleSetRefs []CustomRuleSetRef
+	Platform           string
+	TUNEnabled         bool
+	VPNCompat          bool
+	VPNInternalDomains []string
+	VPNBypassProcesses []string
+	Config             Config
+	RuleSets           []map[string]any
+	CustomRuleSetRefs  []CustomRuleSetRef
 }
 
 // RequiredBuiltinRuleSets 返回当前预设配置所需的内置规则集标签列表，避免下载无用规则集。
@@ -80,6 +83,9 @@ func BuildRoute(opts BuildOptions) map[string]any {
 	if cfg.Presets.PrivateDirect {
 		rules = append(rules, buildPrivateDirectRules(platform)...)
 	}
+
+	// 5.5 企业 VPN 进程与内网域名后缀直连放行，避免其公网控制面或内网域名被代理劫持。
+	rules = append(rules, buildVPNCompatRules(platform, opts)...)
 
 	// 6. 可选拦截 QUIC（UDP/443），促使浏览器回退到代理链路更稳定的 TCP/HTTPS，但不强制放行其余 UDP。
 	if cfg.Presets.BlockQUIC {
@@ -217,6 +223,100 @@ func tailscaleProcessNames(platform string) []string {
 	default:
 		return []string{"tailscaled", "tailscale"}
 	}
+}
+
+func enterpriseVPNProcessNames(platform string) []string {
+	switch platform {
+	case "windows":
+		return []string{
+			"SdpServ.exe",
+			"SdpAgent.exe",
+			"eTrust.exe",
+			"SangforCSClient.exe",
+			"SangforPromoteService.exe",
+			"EasyConnect.exe",
+			"vpnagent.exe",
+			"vpnui.exe",
+			"PanGPA.exe",
+			"PanGPS.exe",
+			"openvpn.exe",
+			"wireguard.exe",
+		}
+	case "darwin":
+		return []string{
+			"SdpServ",
+			"eTrust",
+			"SangforUD",
+			"EasyConnect",
+			"vpnagentd",
+			"acvpnagent",
+			"PanGPS",
+			"GlobalProtect",
+			"openvpn",
+			"wireguard-go",
+		}
+	case "linux":
+		return []string{
+			"openvpn",
+			"vpnagentd",
+			"PanGPS",
+			"charon",
+			"strongswan",
+		}
+	default:
+		return nil
+	}
+}
+
+func buildVPNCompatRules(platform string, opts BuildOptions) []map[string]any {
+	var rules []map[string]any
+
+	var procs []string
+	seenProc := make(map[string]struct{})
+	appendProc := func(list []string) {
+		for _, item := range list {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seenProc[trimmed]; ok {
+				continue
+			}
+			seenProc[trimmed] = struct{}{}
+			procs = append(procs, trimmed)
+		}
+	}
+	if opts.VPNCompat {
+		appendProc(enterpriseVPNProcessNames(platform))
+	}
+	appendProc(opts.VPNBypassProcesses)
+	if len(procs) > 0 {
+		rules = append(rules, map[string]any{
+			"process_name": procs,
+			"outbound":     OutboundDirect,
+		})
+	}
+
+	var domains []string
+	seenDom := make(map[string]struct{})
+	for _, raw := range opts.VPNInternalDomains {
+		trimmed := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), ".")
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seenDom[trimmed]; ok {
+			continue
+		}
+		seenDom[trimmed] = struct{}{}
+		domains = append(domains, trimmed)
+	}
+	if len(domains) > 0 {
+		rules = append(rules, map[string]any{
+			"domain_suffix": domains,
+			"outbound":      OutboundDirect,
+		})
+	}
+	return rules
 }
 
 func buildCustomRuleEntry(cr CustomRule) map[string]any {

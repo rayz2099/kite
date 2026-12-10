@@ -146,6 +146,7 @@ func newSettingsSetCmd(rt *cliRuntime) *cobra.Command {
 		logLevel            string
 		autoCheckUpdate     bool
 		updateIntervalHours int
+		vpnCompat           bool
 	)
 	cmd := &cobra.Command{
 		Use:   "set",
@@ -211,6 +212,10 @@ func newSettingsSetCmd(rt *cliRuntime) *cobra.Command {
 				req.UpdateIntervalHours = &updateIntervalHours
 				changed = true
 			}
+			if f.Changed("vpn-compat") {
+				req.VPNCompat = &vpnCompat
+				changed = true
+			}
 			if !changed {
 				return fmt.Errorf("specify at least one setting flag to update")
 			}
@@ -239,6 +244,7 @@ func newSettingsSetCmd(rt *cliRuntime) *cobra.Command {
 	f.StringVar(&logLevel, "log-level", "", "Log level (error|info|debug)")
 	f.BoolVar(&autoCheckUpdate, "auto-check-update", true, "Automatically check for updates")
 	f.IntVar(&updateIntervalHours, "update-interval", 6, "Update check interval in hours")
+	f.BoolVar(&vpnCompat, "vpn-compat", true, "Bypass private/enterprise VPN subnets in TUN and allow VPN processes direct")
 	return cmd
 }
 
@@ -404,6 +410,7 @@ func printSettingsText(p *printer, st app.Settings) error {
 		{"System Proxy", boolWord(st.SystemProxyEnabled)},
 		{"Allow LAN", boolWord(st.AllowLAN)},
 		{"Mixed Port", strconv.Itoa(st.MixedPort)},
+		{"VPN Compat", boolWord(st.VPNCompat)},
 		{"Auto Start Proxy", boolWord(st.AutoStartProxy)},
 		{"Tray Speed", boolWord(st.ShowTraySpeed)},
 		{"Log Level", strings.ToLower(st.LogLevel)},

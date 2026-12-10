@@ -239,6 +239,7 @@ func (b agentBackend) Status(ctx context.Context) (agent.StatusSnapshot, error) 
 		AllowLAN:           settings.AllowLAN,
 		MixedPort:          settings.MixedPort,
 		LANIPs:             settings.LANIPs,
+		VPNCompat:          settings.VPNCompat,
 		ActiveProfileName:  coreSt.ActiveProfileName,
 	}, nil
 }

@@ -19,6 +19,7 @@ type StatusSnapshot struct {
 	AllowLAN           bool     `json:"allowLan"`
 	MixedPort          int      `json:"mixedPort"`
 	LANIPs             []string `json:"lanIps,omitempty"`
+	VPNCompat          bool     `json:"vpnCompat"`
 	ActiveProfileName  string   `json:"activeProfileName,omitempty"`
 }
 

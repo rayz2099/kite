@@ -364,3 +364,76 @@ func TestSynthesizePlatformTUNAndDNS(t *testing.T) {
 		})
 	}
 }
+
+func TestSynthesizeVPNCompatAndExcludes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		vpnCompat    bool
+		customCIDRs  []string
+		wantContains []string
+		wantAbsent   []string
+	}{
+		{
+			name:         "vpn compat enabled excludes tailscale rfc1918 and bare ip",
+			vpnCompat:    true,
+			customCIDRs:  []string{"10.252.2.2"},
+			wantContains: []string{"100.64.0.0/10", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "10.252.2.2/32"},
+		},
+		{
+			name:         "vpn compat disabled keeps tailscale and custom cidr only",
+			vpnCompat:    false,
+			customCIDRs:  []string{"198.51.100.0/24"},
+			wantContains: []string{"100.64.0.0/10", "198.51.100.0/24"},
+			wantAbsent:   []string{"10.0.0.0/8", "192.168.0.0/16"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			out, err := Synthesize(SynthOptions{
+				Platform:        "windows",
+				TUNEnabled:      true,
+				VPNCompat:       tc.vpnCompat,
+				VPNExcludeCIDRs: tc.customCIDRs,
+				DataDir:         t.TempDir(),
+				NativeConfig:    []byte(universalKiteJSON),
+			})
+			if err != nil {
+				t.Fatalf("Synthesize: %v", err)
+			}
+
+			var doc map[string]any
+			if err := json.Unmarshal(out, &doc); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+
+			var exclude []string
+			for _, item := range doc["inbounds"].([]any) {
+				obj, _ := item.(map[string]any)
+				if obj["type"] == "tun" {
+					for _, raw := range obj["route_exclude_address"].([]any) {
+						if s, ok := raw.(string); ok {
+							exclude = append(exclude, s)
+						}
+					}
+					break
+				}
+			}
+
+			for _, want := range tc.wantContains {
+				if !slices.Contains(exclude, want) {
+					t.Fatalf("route_exclude_address = %v, missing %s", exclude, want)
+				}
+			}
+			for _, absent := range tc.wantAbsent {
+				if slices.Contains(exclude, absent) {
+					t.Fatalf("route_exclude_address = %v, must omit %s when VPNCompat=false", exclude, absent)
+				}
+			}
+		})
+	}
+}

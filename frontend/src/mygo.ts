@@ -363,6 +363,10 @@ export interface Settings {
   version: string;
   autoCheckUpdate: boolean;
   updateIntervalHours: number;
+  vpnCompat: boolean;
+  vpnExcludeCidrs: string[];
+  vpnInternalDomains: string[];
+  vpnBypassProcesses: string[];
 }
 
 /** SkillTarget 描述单一外部 Agent（如 Claude Code、Codex、Antigravity、Cursor）的 Kite Skill 安装状态。 */
@@ -460,6 +464,10 @@ export interface UpdateSettingsRequest {
   logLevel?: string;
   autoCheckUpdate?: boolean;
   updateIntervalHours?: number;
+  vpnCompat?: boolean;
+  vpnExcludeCidrs?: string[];
+  vpnInternalDomains?: string[];
+  vpnBypassProcesses?: string[];
 }
 
 // ---- Services ----

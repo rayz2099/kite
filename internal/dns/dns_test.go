@@ -376,6 +376,30 @@ func TestBuildDNSComplianceAndOrder(t *testing.T) {
 			t.Fatalf("unexpected custom DoH remote-dns: %#v", remote)
 		}
 	})
+
+	t.Run("internal domain suffixes resolve via system-dns before clash_mode rules", func(t *testing.T) {
+		t.Parallel()
+
+		out := BuildDNS(BuildOptions{
+			InternalDomainSuffixes: []string{"corp.internal", "oa.company"},
+			Config:                 DefaultConfig(),
+		})
+		rules := out["rules"].([]map[string]any)
+
+		idxInternal := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			suffixes, _ := r["domain_suffix"].([]string)
+			return r["server"] == ServerTagSystem && slices.Equal(suffixes, []string{"corp.internal", "oa.company"})
+		})
+		idxClashDirect := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			return r["clash_mode"] == "Direct"
+		})
+		if idxInternal == -1 {
+			t.Fatalf("expected internal domain suffix system-dns rule")
+		}
+		if idxClashDirect != -1 && idxInternal > idxClashDirect {
+			t.Fatalf("internal domain suffix rule (%d) must precede clash_mode Direct (%d)", idxInternal, idxClashDirect)
+		}
+	})
 }
 
 func findServer(servers []map[string]any, tag string) map[string]any {

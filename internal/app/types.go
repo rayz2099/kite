@@ -70,12 +70,16 @@ type Settings struct {
 	MixedPort           int      `json:"mixedPort"`
 	LANIPs              []string `json:"lanIps,omitempty"`
 	Mode                string   `json:"mode"`
-	LogLevel           string `json:"logLevel"`
-	LogDir              string `json:"logDir"`
-	HelperLogPath       string `json:"helperLogPath"`
-	Version             string `json:"version"`
-	AutoCheckUpdate     bool   `json:"autoCheckUpdate"`
-	UpdateIntervalHours int    `json:"updateIntervalHours"`
+	LogLevel            string   `json:"logLevel"`
+	LogDir              string   `json:"logDir"`
+	HelperLogPath       string   `json:"helperLogPath"`
+	Version             string   `json:"version"`
+	AutoCheckUpdate     bool     `json:"autoCheckUpdate"`
+	UpdateIntervalHours int      `json:"updateIntervalHours"`
+	VPNCompat           bool     `json:"vpnCompat"`
+	VPNExcludeCIDRs     []string `json:"vpnExcludeCidrs"`
+	VPNInternalDomains  []string `json:"vpnInternalDomains"`
+	VPNBypassProcesses  []string `json:"vpnBypassProcesses"`
 }
 
 // UpdateSettingsRequest 描述设置页的增量更新请求，仅非空指针字段会覆盖对应持久化设置。
@@ -91,8 +95,12 @@ type UpdateSettingsRequest struct {
 	MixedPort          *int    `json:"mixedPort,omitempty"`
 	Mode                *string `json:"mode,omitempty"`
 	LogLevel            *string `json:"logLevel,omitempty"`
-	AutoCheckUpdate     *bool   `json:"autoCheckUpdate,omitempty"`
-	UpdateIntervalHours *int    `json:"updateIntervalHours,omitempty"`
+	AutoCheckUpdate     *bool     `json:"autoCheckUpdate,omitempty"`
+	UpdateIntervalHours *int      `json:"updateIntervalHours,omitempty"`
+	VPNCompat           *bool     `json:"vpnCompat,omitempty"`
+	VPNExcludeCIDRs     *[]string `json:"vpnExcludeCidrs,omitempty"`
+	VPNInternalDomains  *[]string `json:"vpnInternalDomains,omitempty"`
+	VPNBypassProcesses  *[]string `json:"vpnBypassProcesses,omitempty"`
 }
 
 // TrafficBucket 描述按进程、域名或策略聚合后的流量统计桶。

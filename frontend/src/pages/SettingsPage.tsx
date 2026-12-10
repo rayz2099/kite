@@ -45,6 +45,7 @@ import { getLANIPs } from "../api/kite";
 import { AgentSettingsSection } from "../components/AgentSettingsSection";
 import { GlassSwitch } from "../components/GlassSwitch";
 import { KiteLogo } from "../components/KiteLogo";
+import { VPNCompatCard } from "../components/VPNCompatCard";
 import { useI18n, type LocalePref, type MessageKey } from "../i18n";
 
 interface SettingsPageProps {
@@ -342,6 +343,7 @@ export function SettingsPage({
 
       {/* 2. 代理接管（本地优先覆盖订阅模板） */}
       {activeTab === "proxy" && (
+      <div className="space-y-5">
       <section className="space-y-2">
         <h2 className="meta-label px-1">{t("settings.groupProxy")}</h2>
         <div className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
@@ -451,6 +453,12 @@ export function SettingsPage({
           </div>
         </div>
       </section>
+      <VPNCompatCard
+        settings={settings}
+        busy={isSettingsBusy}
+        onUpdateSettings={onUpdateSettings}
+      />
+      </div>
       )}
 
       {/* 3. 系统（属于通用 Tab） */}

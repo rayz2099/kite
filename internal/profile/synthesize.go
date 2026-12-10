@@ -50,6 +50,14 @@ type SynthOptions struct {
 	NativeConfig []byte
 	// UseKiteRules 为 true 且 RuleConfig/DNSConfig 均非空时，使用 Kite 内置分流规则与分流 DNS 接管配置。
 	UseKiteRules bool
+	// VPNCompat 控制 TUN 排除私网网段与企业 VPN 进程直连放行。
+	VPNCompat bool
+	// VPNExcludeCIDRs 追加排除出 TUN 路由表的企业私网/公网网关 CIDR。
+	VPNExcludeCIDRs []string
+	// VPNInternalDomains 声明的企业内网域名后缀，将自动走系统 DNS 并直连。
+	VPNInternalDomains []string
+	// VPNBypassProcesses 追加直连放行的企业 VPN 进程名。
+	VPNBypassProcesses []string
 	// RuleConfig 为 Kite 内置路由规则配置。
 	RuleConfig *rule.Config
 	// DNSConfig 为 Kite 内置分流 DNS 配置。
@@ -446,20 +454,24 @@ func applyKiteRules(doc map[string]any, opts SynthOptions) {
 	normalizeOutboundDomainResolvers(doc)
 
 	dnsOpts := dns.BuildOptions{
-		Config:          *opts.DNSConfig,
-		CNDirect:        opts.RuleConfig.Presets.CNDirect,
-		AIProxy:         opts.RuleConfig.Presets.AIProxy,
-		PrivateDirect:   opts.RuleConfig.Presets.PrivateDirect,
-		AIProxySuffixes: rule.AIProxySuffixes(),
+		Config:                 *opts.DNSConfig,
+		CNDirect:               opts.RuleConfig.Presets.CNDirect,
+		AIProxy:                opts.RuleConfig.Presets.AIProxy,
+		PrivateDirect:          opts.RuleConfig.Presets.PrivateDirect,
+		AIProxySuffixes:        rule.AIProxySuffixes(),
+		InternalDomainSuffixes: opts.VPNInternalDomains,
 	}
 	doc["dns"] = dns.BuildDNS(dnsOpts)
 
 	routeOpts := rule.BuildOptions{
-		Platform:          opts.Platform,
-		TUNEnabled:        opts.TUNEnabled,
-		Config:            *opts.RuleConfig,
-		RuleSets:          opts.RuleSets,
-		CustomRuleSetRefs: opts.CustomRuleSetRefs,
+		Platform:           opts.Platform,
+		TUNEnabled:         opts.TUNEnabled,
+		VPNCompat:          opts.VPNCompat,
+		VPNInternalDomains: opts.VPNInternalDomains,
+		VPNBypassProcesses: opts.VPNBypassProcesses,
+		Config:             *opts.RuleConfig,
+		RuleSets:           opts.RuleSets,
+		CustomRuleSetRefs:  opts.CustomRuleSetRefs,
 	}
 	doc["route"] = rule.BuildRoute(routeOpts)
 }
@@ -666,7 +678,64 @@ func applyLocalOverrides(doc map[string]any, opts SynthOptions) {
 		}
 	}
 
+	applyTUNRouteExcludes(doc, opts)
 	applyMITMConfig(doc, opts.MITM)
+}
+
+var (
+	tailscaleExcludeCIDRs = []string{
+		"100.64.0.0/10",
+		"fd7a:115c:a1e0::/48",
+	}
+	// privateVPNExcludeCIDRs 在开启 VPN 兼容时从 TUN 系统路由表排除 RFC1918 私网与链路本地段，防止抢走企业 VPN 网关路由。
+	privateVPNExcludeCIDRs = []string{
+		"10.0.0.0/8",
+		"172.16.0.0/12",
+		"192.168.0.0/16",
+		"169.254.0.0/16",
+		"fc00::/7",
+		"fe80::/10",
+	}
+)
+
+// applyTUNRouteExcludes 按 VPN 兼容开关与自定义排除网段更新 tun-in.route_exclude_address，确保企业 VPN 不被 TUN 劫持。
+func applyTUNRouteExcludes(doc map[string]any, opts SynthOptions) {
+	inbounds, ok := doc["inbounds"].([]any)
+	if !ok {
+		return
+	}
+	for _, item := range inbounds {
+		obj, ok := item.(map[string]any)
+		if !ok || !isTUNInbound(obj) {
+			continue
+		}
+		combined := make([]string, 0, len(tailscaleExcludeCIDRs)+len(privateVPNExcludeCIDRs)+len(opts.VPNExcludeCIDRs))
+		seen := make(map[string]struct{})
+		appendUnique := func(list []string) {
+			for _, raw := range list {
+				trimmed := strings.TrimSpace(raw)
+				if trimmed == "" {
+					continue
+				}
+				if _, exists := seen[trimmed]; exists {
+					continue
+				}
+				seen[trimmed] = struct{}{}
+				combined = append(combined, trimmed)
+			}
+		}
+
+		appendUnique(tailscaleExcludeCIDRs)
+		if opts.VPNCompat {
+			appendUnique(privateVPNExcludeCIDRs)
+		}
+		if normalized, err := normalizeVPNCIDRs(opts.VPNExcludeCIDRs); err == nil {
+			appendUnique(normalized)
+		} else {
+			appendUnique(opts.VPNExcludeCIDRs)
+		}
+		obj["route_exclude_address"] = stringsToAnySlice(combined)
+	}
 }
 
 func applyMITMConfig(doc map[string]any, cfg *MITMSynthConfig) {

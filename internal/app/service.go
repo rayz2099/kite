@@ -659,17 +659,31 @@ func (s *KiteService) synthesizeParsed(parsed *subscription.ParseResult, tunEnab
 	if err != nil {
 		return nil, err
 	}
-	allowLAN := false
+	var (
+		allowLAN    bool
+		vpnCompat   = true
+		excludeCIDR []string
+		intDomains  []string
+		bypassProcs []string
+	)
 	if st, stErr := s.store.State(); stErr == nil {
 		allowLAN = st.AllowLAN
+		vpnCompat = st.VPNCompatEnabled()
+		excludeCIDR = st.VPNExcludeCIDRs
+		intDomains = st.VPNInternalDomains
+		bypassProcs = st.VPNBypassProcesses
 	}
 	opts := profile.SynthOptions{
-		Platform:     s.platform,
-		TUNEnabled:   tunEnabled,
-		AllowLAN:     allowLAN,
-		DataDir:      dataDir,
-		Nodes:        parsed.Nodes,
-		NativeConfig: parsed.NativeConfig,
+		Platform:           s.platform,
+		TUNEnabled:         tunEnabled,
+		AllowLAN:           allowLAN,
+		DataDir:            dataDir,
+		Nodes:              parsed.Nodes,
+		NativeConfig:       parsed.NativeConfig,
+		VPNCompat:          vpnCompat,
+		VPNExcludeCIDRs:    excludeCIDR,
+		VPNInternalDomains: intDomains,
+		VPNBypassProcesses: bypassProcs,
 	}
 	if useKiteRules {
 		if err := s.attachKiteRuleInputs(&opts); err != nil {
@@ -698,6 +712,10 @@ func (s *KiteService) deriveRuntimeConfig(canonical []byte, st profile.State) ([
 		Mode:               st.Mode,
 		DataDir:            dataDir,
 		NativeConfig:       canonical,
+		VPNCompat:          st.VPNCompatEnabled(),
+		VPNExcludeCIDRs:    st.VPNExcludeCIDRs,
+		VPNInternalDomains: st.VPNInternalDomains,
+		VPNBypassProcesses: st.VPNBypassProcesses,
 	}
 	if s.subscriptionUsesKiteRules(st.ActiveProfileID) {
 		if err := s.attachKiteRuleInputs(&opts); err != nil {

@@ -234,6 +234,17 @@ export const zh: Messages = {
   "settings.copyLanAddr": "复制局域网代理地址",
   "settings.mixedPort": "混合端口",
 
+  "settings.vpnCompatTitle": "VPN 兼容 / 绕过私网 TUN",
+  "settings.vpnCompatDesc": "自动排除私网段与常见企业 VPN 客户端进程（如 eTrust/深信服/PanGP），避免 TUN 抢占隧道路由。",
+  "settings.vpnCompatAdvanced": "高级自定义",
+  "settings.vpnExcludeCidrs": "自定义排除网段 / IP",
+  "settings.vpnExcludeCidrsHint": "支持 CIDR 或单 IP（如 10.252.2.2），自动补全 /32 或 /128。",
+  "settings.vpnInternalDomains": "内网直连域名后缀",
+  "settings.vpnInternalDomainsHint": "自动通过系统 DNS 解析并直连（如 internal.corp、*.oa.company）。",
+  "settings.vpnBypassProcesses": "额外绕过进程名",
+  "settings.vpnBypassProcessesHint": "指定不走 Kite 代理的额外 VPN 或客户端进程名（如 SdpServ.exe）。",
+  "settings.vpnAddPlaceholder": "输入后按回车添加",
+
   "settings.groupSystem": "系统",
   "settings.launchAtLogin": "开机自启",
   "settings.autoStartProxy": "自动启动代理",

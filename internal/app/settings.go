@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/rayz2099/kite/internal/logging"
@@ -90,6 +91,10 @@ func (s *KiteService) GetSettings(_ context.Context) (Settings, error) {
 		Version:             s.version,
 		AutoCheckUpdate:     st.AutoCheckUpdateEnabled(),
 		UpdateIntervalHours: st.UpdateIntervalHours,
+		VPNCompat:           st.VPNCompatEnabled(),
+		VPNExcludeCIDRs:     slices.Clone(st.VPNExcludeCIDRs),
+		VPNInternalDomains:  slices.Clone(st.VPNInternalDomains),
+		VPNBypassProcesses:  slices.Clone(st.VPNBypassProcesses),
 	}, nil
 }
 
@@ -139,6 +144,19 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 	if req.UpdateIntervalHours != nil {
 		next.UpdateIntervalHours = *req.UpdateIntervalHours
 	}
+	if req.VPNCompat != nil {
+		vpnCompat := *req.VPNCompat
+		next.VPNCompat = &vpnCompat
+	}
+	if req.VPNExcludeCIDRs != nil {
+		next.VPNExcludeCIDRs = slices.Clone(*req.VPNExcludeCIDRs)
+	}
+	if req.VPNInternalDomains != nil {
+		next.VPNInternalDomains = slices.Clone(*req.VPNInternalDomains)
+	}
+	if req.VPNBypassProcesses != nil {
+		next.VPNBypassProcesses = slices.Clone(*req.VPNBypassProcesses)
+	}
 
 	normalized, err := profile.NormalizeState(next)
 	if err != nil {
@@ -148,7 +166,11 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 	proxyChanged := normalized.TUNEnabled != current.TUNEnabled ||
 		normalized.SystemProxyEnabled != current.SystemProxyEnabled ||
 		normalized.AllowLAN != current.AllowLAN ||
-		normalized.MixedPort != current.MixedPort
+		normalized.MixedPort != current.MixedPort ||
+		normalized.VPNCompatEnabled() != current.VPNCompatEnabled() ||
+		!slices.Equal(normalized.VPNExcludeCIDRs, current.VPNExcludeCIDRs) ||
+		!slices.Equal(normalized.VPNInternalDomains, current.VPNInternalDomains) ||
+		!slices.Equal(normalized.VPNBypassProcesses, current.VPNBypassProcesses)
 	sysProxyChanged := normalized.SystemProxyEnabled != current.SystemProxyEnabled ||
 		(normalized.SystemProxyEnabled && normalized.MixedPort != current.MixedPort)
 	modeChanged := normalized.Mode != current.Mode

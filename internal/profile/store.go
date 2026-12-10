@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,6 +57,10 @@ var (
 	ErrInvalidPort = errors.New("invalid mixed port")
 	// ErrInvalidLogLevel 表示日志级别不在 error/info/debug 合法枚举范围内。
 	ErrInvalidLogLevel = errors.New("invalid log level")
+	// ErrInvalidVPNCIDR 表示 VPN 排除网段不是合法的 IP 或 CIDR 前缀。
+	ErrInvalidVPNCIDR = errors.New("invalid vpn exclude cidr or ip")
+	// ErrInvalidVPNDomain 表示企业内网域名后缀格式非法。
+	ErrInvalidVPNDomain = errors.New("invalid vpn internal domain")
 	// ErrInvalidUpdateInterval 表示定时检查更新间隔不在 1/6/12/24 小时合法范围内。
 	ErrInvalidUpdateInterval = errors.New("invalid update check interval")
 	// ErrInvalidStoreDir 表示持久化根目录未指定。
@@ -118,10 +123,22 @@ type State struct {
 	MixedPort          int    `json:"mixedPort"`
 	Mode               string `json:"mode"`
 	AutoStartProxy      bool   `json:"autoStartProxy"`
-	LogLevel            string `json:"logLevel"`
-	ShowTraySpeed       *bool  `json:"showTraySpeed,omitempty"`
-	AutoCheckUpdate     *bool  `json:"autoCheckUpdate,omitempty"`
-	UpdateIntervalHours int    `json:"updateIntervalHours"`
+	LogLevel            string   `json:"logLevel"`
+	ShowTraySpeed       *bool    `json:"showTraySpeed,omitempty"`
+	AutoCheckUpdate     *bool    `json:"autoCheckUpdate,omitempty"`
+	UpdateIntervalHours int      `json:"updateIntervalHours"`
+	VPNCompat           *bool    `json:"vpnCompat,omitempty"`
+	VPNExcludeCIDRs     []string `json:"vpnExcludeCidrs,omitempty"`
+	VPNInternalDomains  []string `json:"vpnInternalDomains,omitempty"`
+	VPNBypassProcesses  []string `json:"vpnBypassProcesses,omitempty"`
+}
+
+// VPNCompatEnabled 返回 VPN 与内网兼容开关，未显式关闭时默认开启以开箱兼容企业 VPN。
+func (st State) VPNCompatEnabled() bool {
+	if st.VPNCompat == nil {
+		return true
+	}
+	return *st.VPNCompat
 }
 
 // ShowTraySpeedEnabled 返回菜单栏网速显示开关，未配置时默认关闭以保持托盘简洁。
@@ -740,6 +757,19 @@ func NormalizeState(st State) (State, error) {
 		autoCheck := true
 		st.AutoCheckUpdate = &autoCheck
 	}
+	if st.VPNCompat == nil {
+		vpnCompat := true
+		st.VPNCompat = &vpnCompat
+	}
+	if st.VPNExcludeCIDRs == nil {
+		st.VPNExcludeCIDRs = []string{}
+	}
+	if st.VPNInternalDomains == nil {
+		st.VPNInternalDomains = []string{}
+	}
+	if st.VPNBypassProcesses == nil {
+		st.VPNBypassProcesses = []string{}
+	}
 	if st.UpdateIntervalHours == 0 {
 		st.UpdateIntervalHours = DefaultUpdateIntervalHours
 	}
@@ -749,12 +779,103 @@ func NormalizeState(st State) (State, error) {
 		return State{}, fmt.Errorf("validate update interval %d: %w", st.UpdateIntervalHours, ErrInvalidUpdateInterval)
 	}
 
+	if st.VPNCompat == nil {
+		compat := true
+		st.VPNCompat = &compat
+	}
+	normalizedCIDRs, err := normalizeVPNCIDRs(st.VPNExcludeCIDRs)
+	if err != nil {
+		return State{}, err
+	}
+	st.VPNExcludeCIDRs = normalizedCIDRs
+
+	normalizedDomains, err := normalizeVPNDomains(st.VPNInternalDomains)
+	if err != nil {
+		return State{}, err
+	}
+	st.VPNInternalDomains = normalizedDomains
+	st.VPNBypassProcesses = normalizeStringList(st.VPNBypassProcesses)
+
 	return st, nil
+}
+
+func normalizeVPNCIDRs(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		var normalized string
+		if prefix, err := netip.ParsePrefix(trimmed); err == nil {
+			normalized = prefix.Masked().String()
+		} else if addr, err := netip.ParseAddr(trimmed); err == nil {
+			normalized = netip.PrefixFrom(addr, addr.BitLen()).String()
+		} else {
+			return nil, fmt.Errorf("validate vpn exclude %q: %w", item, ErrInvalidVPNCIDR)
+		}
+		if _, dup := seen[normalized]; dup {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	return out, nil
+}
+
+func normalizeVPNDomains(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, item := range raw {
+		trimmed := strings.ToLower(strings.TrimSpace(item))
+		trimmed = strings.TrimPrefix(trimmed, "*.")
+		trimmed = strings.TrimPrefix(trimmed, ".")
+		if trimmed == "" {
+			continue
+		}
+		if strings.ContainsAny(trimmed, " \t\r\n/") {
+			return nil, fmt.Errorf("validate vpn internal domain %q: %w", item, ErrInvalidVPNDomain)
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out, nil
+}
+
+func normalizeStringList(raw []string) []string {
+	if len(raw) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
 }
 
 func defaultState() State {
 	showSpeed := false
 	autoCheck := true
+	vpnCompat := true
 	return State{
 		Theme:               DefaultTheme,
 		Language:            DefaultLanguage,
@@ -764,6 +885,10 @@ func defaultState() State {
 		ShowTraySpeed:       &showSpeed,
 		AutoCheckUpdate:     &autoCheck,
 		UpdateIntervalHours: DefaultUpdateIntervalHours,
+		VPNCompat:           &vpnCompat,
+		VPNExcludeCIDRs:     []string{},
+		VPNInternalDomains:  []string{},
+		VPNBypassProcesses:  []string{},
 	}
 }
 
@@ -790,6 +915,19 @@ func applyStateDefaults(st State) State {
 	if st.AutoCheckUpdate == nil {
 		autoCheck := true
 		st.AutoCheckUpdate = &autoCheck
+	}
+	if st.VPNCompat == nil {
+		vpnCompat := true
+		st.VPNCompat = &vpnCompat
+	}
+	if st.VPNExcludeCIDRs == nil {
+		st.VPNExcludeCIDRs = []string{}
+	}
+	if st.VPNInternalDomains == nil {
+		st.VPNInternalDomains = []string{}
+	}
+	if st.VPNBypassProcesses == nil {
+		st.VPNBypassProcesses = []string{}
 	}
 	if st.UpdateIntervalHours == 0 {
 		st.UpdateIntervalHours = DefaultUpdateIntervalHours
