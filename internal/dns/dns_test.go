@@ -400,6 +400,81 @@ func TestBuildDNSComplianceAndOrder(t *testing.T) {
 			t.Fatalf("internal domain suffix rule (%d) must precede clash_mode Direct (%d)", idxInternal, idxClashDirect)
 		}
 	})
+
+	t.Run("custom domain rules emit after clash_mode and before CN/AI/geosite rules", func(t *testing.T) {
+		t.Parallel()
+
+		out := BuildDNS(BuildOptions{
+			CNDirect:        true,
+			AIProxy:         true,
+			AIProxySuffixes: []string{"openai.com"},
+			Config:          DefaultConfig(),
+			CustomDomainRules: []CustomDomainRule{
+				{MatchType: "domain", Value: "sssss2a.jouriva.com", Server: ServerTagDirect},
+				{MatchType: "domain_suffix", Value: "openai.com", Server: ServerTagDirect},
+				{MatchType: "domain_keyword", Value: "internal-api", Server: ServerTagRemote},
+				{MatchType: "ip_cidr", Value: "10.0.0.0/8", Server: ServerTagDirect}, // 非域名匹配应忽略
+			},
+		})
+		rules := out["rules"].([]map[string]any)
+
+		idxClashGlobal := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			return r["clash_mode"] == "global"
+		})
+		idxCustomDomain := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			domains, _ := r["domain"].([]string)
+			return r["server"] == ServerTagDirect && slices.Equal(domains, []string{"sssss2a.jouriva.com"})
+		})
+		idxCustomSuffix := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			suffixes, _ := r["domain_suffix"].([]string)
+			return r["server"] == ServerTagDirect && slices.Equal(suffixes, []string{"openai.com"})
+		})
+		idxCustomKeyword := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			kws, _ := r["domain_keyword"].([]string)
+			return r["server"] == ServerTagRemote && slices.Equal(kws, []string{"internal-api"})
+		})
+		idxCN := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			suffixes, _ := r["domain_suffix"].([]string)
+			return r["server"] == ServerTagDirect && slices.Contains(suffixes, "cn")
+		})
+		idxAI := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			suffixes, _ := r["domain_suffix"].([]string)
+			return r["server"] == ServerTagRemote && slices.Equal(suffixes, []string{"openai.com"})
+		})
+		idxGeoSite := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			rs, _ := r["rule_set"].([]string)
+			return slices.Contains(rs, "geosite-cn")
+		})
+		if idxIgnored := findDNSRuleIndex(rules, func(r map[string]any) bool {
+			_, ok := r["ip_cidr"]
+			return ok
+		}); idxIgnored != -1 {
+			t.Fatalf("non-domain custom rule must not be emitted into DNS rules")
+		}
+
+		for _, pair := range []struct {
+			name string
+			idx  int
+		}{
+			{"clash_mode global", idxClashGlobal},
+			{"custom domain", idxCustomDomain},
+			{"custom suffix", idxCustomSuffix},
+			{"custom keyword", idxCustomKeyword},
+			{"CN direct", idxCN},
+			{"AI proxy", idxAI},
+			{"geosite-cn", idxGeoSite},
+		} {
+			if pair.idx == -1 {
+				t.Fatalf("missing expected DNS rule: %s", pair.name)
+			}
+		}
+		if !(idxClashGlobal < idxCustomDomain && idxCustomDomain < idxCustomSuffix && idxCustomSuffix < idxCustomKeyword) {
+			t.Fatalf("custom DNS rules out of order: clashGlobal=%d domain=%d suffix=%d kw=%d", idxClashGlobal, idxCustomDomain, idxCustomSuffix, idxCustomKeyword)
+		}
+		if !(idxCustomKeyword < idxCN && idxCustomKeyword < idxAI && idxCustomKeyword < idxGeoSite) {
+			t.Fatalf("custom DNS rules must precede CN/AI/geosite: kw=%d cn=%d ai=%d geosite=%d", idxCustomKeyword, idxCN, idxAI, idxGeoSite)
+		}
+	})
 }
 
 func findServer(servers []map[string]any, tag string) map[string]any {

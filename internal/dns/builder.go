@@ -40,6 +40,13 @@ var (
 	}
 )
 
+// CustomDomainRule 描述从路由自定义规则同步至分流 DNS 的域名解析覆盖项。
+type CustomDomainRule struct {
+	MatchType string
+	Value     string
+	Server    string
+}
+
 // BuildOptions 提供生成 sing-box 1.14+ dns 对象所需的配置与分流联动开关。
 type BuildOptions struct {
 	Config                 Config
@@ -48,6 +55,7 @@ type BuildOptions struct {
 	PrivateDirect          bool
 	AIProxySuffixes        []string
 	InternalDomainSuffixes []string
+	CustomDomainRules      []CustomDomainRule
 }
 
 // BuildDNS 生成兼容 sing-box 1.14+ 的分流 DNS 配置，规避已废弃字段与代理拨号引导死锁。
@@ -128,6 +136,23 @@ func BuildDNS(opts BuildOptions) map[string]any {
 			"server":     ServerTagRemote,
 		},
 	)
+
+	// 4.5 用户自定义域名规则同步覆盖 DNS 上游，防止直连/代理分流与 DNS 解析出口不一致。
+	for _, cr := range opts.CustomDomainRules {
+		matchType := strings.ToLower(strings.TrimSpace(cr.MatchType))
+		val := strings.TrimSpace(cr.Value)
+		server := strings.TrimSpace(cr.Server)
+		if val == "" || server == "" {
+			continue
+		}
+		switch matchType {
+		case "domain", "domain_suffix", "domain_keyword":
+			rules = append(rules, map[string]any{
+				matchType: []string{val},
+				"server":  server,
+			})
+		}
+	}
 
 	// 5. 国内云厂商及 .cn 后缀优先走直连 DNS。
 	if opts.CNDirect {

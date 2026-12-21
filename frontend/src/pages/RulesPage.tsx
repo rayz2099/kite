@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   Clock,
@@ -29,9 +30,11 @@ import {
   getDNSConfig,
   getRuleConfig,
   getRuleSetState,
+  listSubscriptions,
   pickSubscriptionFile,
   resetDNSConfig,
   resetRuleConfig,
+  setSubscriptionKiteRules,
   syncRuleSets,
   updateDNSConfig,
   updateRuleConfig,
@@ -45,11 +48,12 @@ import {
   type Presets,
   type RuleAction,
   type RuleConfig,
-  type RuleMatchType,
   type RuleSetConfig,
   type RuleSetFormat,
   type RuleSetState,
+  type SubscriptionItem,
 } from "../api/kite";
+import { CustomRulesCard } from "../components/CustomRulesCard";
 import { GlassSwitch } from "../components/GlassSwitch";
 import { RouteTestBar } from "../components/RouteTestBar";
 import { useI18n, type Locale, type MessageKey } from "../i18n";
@@ -87,17 +91,6 @@ const DEFAULT_RULESET_CONFIG: RuleSetConfig = {
   upstreamBaseUrl: "",
   custom: [],
 };
-
-const MATCH_TYPE_OPTIONS: Array<{
-  value: RuleMatchType;
-  labelKey: MessageKey;
-}> = [
-  { value: "domain", labelKey: "rules.matchDomain" },
-  { value: "domain_suffix", labelKey: "rules.matchSuffix" },
-  { value: "domain_keyword", labelKey: "rules.matchKeyword" },
-  { value: "ip_cidr", labelKey: "rules.matchCidr" },
-  { value: "process_name", labelKey: "rules.matchProcess" },
-];
 
 const ACTION_OPTIONS: Array<{ value: RuleAction; labelKey: MessageKey }> = [
   { value: "proxy", labelKey: "rules.actionProxy" },
@@ -207,10 +200,8 @@ export function RulesPage({ onError }: RulesPageProps) {
   // Tab 1: Routing state
   const [ruleConfig, setRuleConfig] = useState<RuleConfig>(DEFAULT_RULE_CONFIG);
   const [savingRule, setSavingRule] = useState(false);
-  const [newMatchType, setNewMatchType] =
-    useState<RuleMatchType>("domain_suffix");
-  const [newRuleValue, setNewRuleValue] = useState("");
-  const [newRuleAction, setNewRuleAction] = useState<RuleAction>("proxy");
+  const [activeSub, setActiveSub] = useState<SubscriptionItem | null>(null);
+  const [enablingKiteRules, setEnablingKiteRules] = useState(false);
 
   // Tab 2: RuleSets state
   const [rsState, setRsState] = useState<RuleSetState>({
@@ -237,11 +228,13 @@ export function RulesPage({ onError }: RulesPageProps) {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [rules, rulesets, dns] = await Promise.all([
+      const [rules, rulesets, dns, subs] = await Promise.all([
         getRuleConfig(),
         getRuleSetState(),
         getDNSConfig(),
+        listSubscriptions(),
       ]);
+      setActiveSub(subs.find((s) => s.applied) ?? null);
       setRuleConfig({
         presets: rules.presets ?? DEFAULT_PRESETS,
         customRules: rules.customRules ?? [],
@@ -276,14 +269,6 @@ export function RulesPage({ onError }: RulesPageProps) {
   const customRuleSets = useMemo(
     () => rsState.items.filter((item) => !item.builtin),
     [rsState.items],
-  );
-
-  const matchTypeLabel = useCallback(
-    (mt: string): string => {
-      const opt = MATCH_TYPE_OPTIONS.find((o) => o.value === mt);
-      return opt ? t(opt.labelKey) : mt;
-    },
-    [t],
   );
 
   const actionLabel = useCallback(
@@ -336,25 +321,37 @@ export function RulesPage({ onError }: RulesPageProps) {
     }
   }
 
-  function handleAddCustomRule(e: FormEvent) {
-    e.preventDefault();
-    const val = newRuleValue.trim();
-    if (!val) {
+  async function handleEnableKiteRules() {
+    if (!activeSub || enablingKiteRules) {
       return;
     }
-    const id = `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const nextRule: CustomRule = {
-      id,
-      enabled: true,
-      matchType: newMatchType,
-      value: val,
-      action: newRuleAction,
-    };
+    setEnablingKiteRules(true);
+    onError(null);
+    try {
+      const updated = await setSubscriptionKiteRules(activeSub.id, true);
+      setActiveSub(updated);
+    } catch (err) {
+      onError(toErrorMessage(err));
+    } finally {
+      setEnablingKiteRules(false);
+    }
+  }
+
+  function handleAddCustomRule(nextRule: CustomRule) {
     const next: RuleConfig = {
       ...ruleConfig,
       customRules: [nextRule, ...ruleConfig.customRules],
     };
-    setNewRuleValue("");
+    void commitRuleConfig(next);
+  }
+
+  function handleUpdateCustomRule(updatedRule: CustomRule) {
+    const next: RuleConfig = {
+      ...ruleConfig,
+      customRules: ruleConfig.customRules.map((r) =>
+        r.id === updatedRule.id ? updatedRule : r,
+      ),
+    };
     void commitRuleConfig(next);
   }
 
@@ -702,6 +699,26 @@ export function RulesPage({ onError }: RulesPageProps) {
           {/* Tab 1: 路由（内置预设 + 自定义规则） */}
           {subTab === "routing" && (
             <div className="space-y-5">
+              {activeSub && !activeSub.useKiteRules && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-[12px] text-amber-800 dark:text-amber-200">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                    <span>{t("rules.kiteRulesDisabledHint")}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={enablingKiteRules}
+                    onClick={() => void handleEnableKiteRules()}
+                    className="tactile inline-flex items-center gap-1 rounded-full bg-amber-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-600 disabled:opacity-45"
+                  >
+                    {enablingKiteRules && (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    )}
+                    <span>{t("rules.enableKiteRules")}</span>
+                  </button>
+                </div>
+              )}
+
               <section className="space-y-2">
                 <div className="flex items-center justify-between px-1">
                   <h2 className="meta-label">{t("rules.presetsTitle")}</h2>
@@ -742,122 +759,14 @@ export function RulesPage({ onError }: RulesPageProps) {
                 </div>
               </section>
 
-              <section className="space-y-2">
-                <h2 className="meta-label px-1">{t("rules.customTitle")}</h2>
-                <div className="glass-card overflow-hidden rounded-2xl">
-                  <form
-                    onSubmit={handleAddCustomRule}
-                    className="flex flex-wrap items-center gap-2 border-b border-[var(--glass-divider)] p-3"
-                  >
-                    <div className="relative inline-flex items-center">
-                      <select
-                        value={newMatchType}
-                        onChange={(e) =>
-                          setNewMatchType(e.target.value as RuleMatchType)
-                        }
-                        className="glass-input cursor-pointer appearance-none rounded-xl py-1.5 pl-2.5 pr-7 text-[11px] font-semibold text-[var(--text-primary)]"
-                      >
-                        {MATCH_TYPE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {t(opt.labelKey)}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
-                    </div>
-
-                    <input
-                      type="text"
-                      value={newRuleValue}
-                      onChange={(e) => setNewRuleValue(e.target.value)}
-                      placeholder={t("rules.valuePlaceholder")}
-                      className="glass-input font-mono-num min-w-[160px] flex-1 rounded-xl px-3 py-1.5 text-[12px] placeholder:text-[var(--text-muted)]"
-                    />
-
-                    <div className="relative inline-flex items-center">
-                      <select
-                        value={newRuleAction}
-                        onChange={(e) =>
-                          setNewRuleAction(e.target.value as RuleAction)
-                        }
-                        className="glass-input cursor-pointer appearance-none rounded-xl py-1.5 pl-2.5 pr-7 text-[11px] font-semibold text-[var(--text-primary)]"
-                      >
-                        {ACTION_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {t(opt.labelKey)}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={savingRule || !newRuleValue.trim()}
-                      className="tactile inline-flex items-center gap-1 rounded-full bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-45 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>{t("rules.add")}</span>
-                    </button>
-                  </form>
-
-                  {ruleConfig.customRules.length === 0 ? (
-                    <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
-                      {t("rules.emptyCustom")}
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-[var(--glass-divider)]">
-                      {ruleConfig.customRules.map((rule) => (
-                        <div
-                          key={rule.id}
-                          className="flex items-center justify-between gap-3 px-4 py-2.5"
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="glass-well shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
-                              {matchTypeLabel(rule.matchType)}
-                            </span>
-                            <code
-                              className={`selectable font-mono-num truncate text-[12px] font-medium ${
-                                rule.enabled
-                                  ? "text-[var(--text-primary)]"
-                                  : "text-[var(--text-muted)] line-through"
-                              }`}
-                            >
-                              {rule.value}
-                            </code>
-                            <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${actionPillClass(rule.action)}`}
-                            >
-                              {actionLabel(rule.action)}
-                            </span>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-2">
-                            <GlassSwitch
-                              checked={rule.enabled}
-                              disabled={savingRule}
-                              label={rule.value}
-                              onChange={(next) =>
-                                handleToggleCustomRule(rule.id, next)
-                              }
-                            />
-                            <button
-                              type="button"
-                              disabled={savingRule}
-                              onClick={() => handleDeleteCustomRule(rule.id)}
-                              title={t("rules.delete")}
-                              aria-label={t("rules.delete")}
-                              className="tactile glass-pill flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-rose-600 disabled:opacity-45 dark:hover:text-rose-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </section>
+              <CustomRulesCard
+                rules={ruleConfig.customRules}
+                saving={savingRule}
+                onAdd={handleAddCustomRule}
+                onUpdate={handleUpdateCustomRule}
+                onToggle={handleToggleCustomRule}
+                onDelete={handleDeleteCustomRule}
+              />
             </div>
           )}
 

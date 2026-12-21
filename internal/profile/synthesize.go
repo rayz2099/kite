@@ -460,6 +460,7 @@ func applyKiteRules(doc map[string]any, opts SynthOptions) {
 		PrivateDirect:          opts.RuleConfig.Presets.PrivateDirect,
 		AIProxySuffixes:        rule.AIProxySuffixes(),
 		InternalDomainSuffixes: opts.VPNInternalDomains,
+		CustomDomainRules:      buildCustomDNSDomainRules(*opts.RuleConfig),
 	}
 	doc["dns"] = dns.BuildDNS(dnsOpts)
 
@@ -474,6 +475,40 @@ func applyKiteRules(doc map[string]any, opts SynthOptions) {
 		CustomRuleSetRefs:  opts.CustomRuleSetRefs,
 	}
 	doc["route"] = rule.BuildRoute(routeOpts)
+}
+
+// buildCustomDNSDomainRules 将已启用的自定义域名路由规则映射为分流 DNS 规则，确保解析出口与路由动作一致。
+func buildCustomDNSDomainRules(cfg rule.Config) []dns.CustomDomainRule {
+	norm := cfg.Normalize()
+	if len(norm.CustomRules) == 0 {
+		return nil
+	}
+	out := make([]dns.CustomDomainRule, 0, len(norm.CustomRules))
+	for _, cr := range norm.CustomRules {
+		if !cr.Enabled || cr.Value == "" {
+			continue
+		}
+		switch cr.MatchType {
+		case rule.MatchDomain, rule.MatchDomainSuffix, rule.MatchDomainKeyword:
+		default:
+			continue
+		}
+		var server string
+		switch cr.Action {
+		case rule.ActionDirect:
+			server = dns.ServerTagDirect
+		case rule.ActionProxy:
+			server = dns.ServerTagRemote
+		default:
+			continue
+		}
+		out = append(out, dns.CustomDomainRule{
+			MatchType: cr.MatchType,
+			Value:     cr.Value,
+			Server:    server,
+		})
+	}
+	return out
 }
 
 // ensureKiteOutbounds 为接管原生 sing-box JSON 补齐 direct-out / url-test-out / proxy-out，避免规则与 DNS 引用悬空标签。

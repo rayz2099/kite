@@ -437,3 +437,69 @@ func TestSynthesizeVPNCompatAndExcludes(t *testing.T) {
 		})
 	}
 }
+
+func TestSynthesizeCustomRulesSyncDNSAndRoute(t *testing.T) {
+	t.Parallel()
+
+	ruleCfg := rule.DefaultConfig()
+	ruleCfg.CustomRules = []rule.CustomRule{
+		{ID: "r1", Enabled: true, MatchType: rule.MatchDomain, Value: "sssss2a.jouriva.com", Action: rule.ActionDirect},
+		{ID: "r2", Enabled: true, MatchType: rule.MatchDomainSuffix, Value: ".example.org", Action: rule.ActionProxy},
+		{ID: "r3", Enabled: false, MatchType: rule.MatchDomain, Value: "disabled.example.com", Action: rule.ActionDirect},
+		{ID: "r4", Enabled: true, MatchType: rule.MatchIPCIDR, Value: "203.0.113.0/24", Action: rule.ActionDirect},
+	}
+	dnsCfg := dns.DefaultConfig()
+
+	out, err := Synthesize(SynthOptions{
+		Platform:     "darwin",
+		TUNEnabled:   true,
+		UseKiteRules: true,
+		RuleConfig:   &ruleCfg,
+		DNSConfig:    &dnsCfg,
+		DataDir:      t.TempDir(),
+		NativeConfig: []byte(universalKiteJSON),
+	})
+	if err != nil {
+		t.Fatalf("Synthesize: %v", err)
+	}
+
+	var doc map[string]any
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	routeRules := doc["route"].(map[string]any)["rules"].([]any)
+	dnsRules := doc["dns"].(map[string]any)["rules"].([]any)
+
+	hasRule := func(rules []any, key, wantVal, outKey, wantOut string) bool {
+		for _, raw := range rules {
+			m := raw.(map[string]any)
+			if m[outKey] != wantOut {
+				continue
+			}
+			items, _ := m[key].([]any)
+			for _, v := range items {
+				if v == wantVal {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	if !hasRule(routeRules, "domain", "sssss2a.jouriva.com", "outbound", rule.OutboundDirect) {
+		t.Fatalf("route.rules missing direct domain rule for sssss2a.jouriva.com")
+	}
+	if !hasRule(routeRules, "domain_suffix", "example.org", "outbound", rule.OutboundProxy) {
+		t.Fatalf("route.rules missing proxy domain_suffix rule for example.org")
+	}
+	if !hasRule(dnsRules, "domain", "sssss2a.jouriva.com", "server", dns.ServerTagDirect) {
+		t.Fatalf("dns.rules missing direct-dns domain rule for sssss2a.jouriva.com")
+	}
+	if !hasRule(dnsRules, "domain_suffix", "example.org", "server", dns.ServerTagRemote) {
+		t.Fatalf("dns.rules missing remote-dns domain_suffix rule for example.org")
+	}
+	if hasRule(dnsRules, "domain", "disabled.example.com", "server", dns.ServerTagDirect) {
+		t.Fatalf("dns.rules must omit disabled custom rule")
+	}
+}
