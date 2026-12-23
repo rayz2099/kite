@@ -612,3 +612,97 @@ func waitForBinding(t *testing.T, mgr *Manager, key, want string) {
 	}
 	t.Fatalf("timed out waiting for binding[%q] = %q, got %v", key, want, mgr.InterfaceBindings())
 }
+
+func TestManagerSetModeFromNonRuleDefault(t *testing.T) {
+	t.Parallel()
+
+	makeConfig := func(globalMode, directMode, defaultMode string) []byte {
+		return []byte(`{
+  "log": { "disabled": true },
+  "outbounds": [
+    { "type": "direct", "tag": "direct-a" },
+    { "type": "selector", "tag": "proxy", "outbounds": ["direct-a"], "default": "direct-a" }
+  ],
+  "route": {
+    "rules": [
+      { "clash_mode": "` + globalMode + `", "outbound": "proxy" },
+      { "clash_mode": "` + directMode + `", "outbound": "direct-a" }
+    ],
+    "final": "proxy"
+  },
+  "experimental": {
+    "clash_api": { "default_mode": "` + defaultMode + `" }
+  }
+}`)
+	}
+
+	tests := []struct {
+		name        string
+		cfg         []byte
+		wantInit    string
+		wantRuleTag string
+		wantModes   []string
+	}{
+		{
+			name:        "lowercase global default",
+			cfg:         makeConfig("global", "direct", "global"),
+			wantInit:    "global",
+			wantRuleTag: "rule",
+			wantModes:   []string{"rule", "direct", "global"},
+		},
+		{
+			name:        "lowercase direct default",
+			cfg:         makeConfig("global", "direct", "direct"),
+			wantInit:    "direct",
+			wantRuleTag: "rule",
+			wantModes:   []string{"rule", "direct", "global"},
+		},
+		{
+			name:        "titlecase rules with lowercase global default",
+			cfg:         makeConfig("Global", "Direct", "global"),
+			wantInit:    "Global",
+			wantRuleTag: "Rule",
+			wantModes:   []string{"Rule", "Global", "Direct"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			mgr := New(nil)
+			ctx := t.Context()
+			if err := mgr.Start(ctx, "mode-test", tc.cfg); err != nil {
+				t.Fatalf("Start() error = %v", err)
+			}
+			t.Cleanup(func() {
+				_ = mgr.Stop(context.Background())
+			})
+
+			st := mgr.Status()
+			if st.Mode != tc.wantInit {
+				t.Fatalf("initial Mode = %q, want %q", st.Mode, tc.wantInit)
+			}
+			if !slices.Equal(st.Modes, tc.wantModes) {
+				t.Fatalf("Modes = %v, want %v", st.Modes, tc.wantModes)
+			}
+
+			for _, target := range []string{"rule", "direct", "global", "rule"} {
+				if err := mgr.SetMode(target); err != nil {
+					t.Fatalf("SetMode(%q) error = %v", target, err)
+				}
+			}
+			if got := mgr.Status().Mode; got != tc.wantRuleTag {
+				t.Fatalf("final Mode = %q, want %q", got, tc.wantRuleTag)
+			}
+
+			// 校验 Reload 后同样保留 rule 模式且可正常切换。
+			if err := mgr.Reload(ctx, "mode-test", tc.cfg); err != nil {
+				t.Fatalf("Reload() error = %v", err)
+			}
+			if err := mgr.SetMode("rule"); err != nil {
+				t.Fatalf("SetMode(rule) after Reload error = %v", err)
+			}
+		})
+	}
+}

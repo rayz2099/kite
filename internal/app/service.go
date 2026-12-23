@@ -435,17 +435,19 @@ func (s *KiteService) SetMode(ctx context.Context, mode string) (CoreStatus, err
 	if err != nil {
 		return CoreStatus{}, fmt.Errorf("read profile state: %w", err)
 	}
-	st.Mode = normalized
-	if err := s.store.SaveState(st); err != nil {
-		return CoreStatus{}, fmt.Errorf("save mode state: %w", err)
-	}
 
+	// 先同步给运行中的 Helper，避免 IPC 拒绝切换时 state.json 与实际 Core 模式失同步。
 	helperStatus, statusErr := s.ipc.Status(ctx)
 	if statusErr == nil && helperStatus.Running {
 		req := ipc.ModeRequest{Mode: normalized}
 		if err := s.ipc.SetMode(ctx, req); err != nil {
 			return CoreStatus{}, fmt.Errorf("apply mode to helper: %w", err)
 		}
+	}
+
+	st.Mode = normalized
+	if err := s.store.SaveState(st); err != nil {
+		return CoreStatus{}, fmt.Errorf("save mode state: %w", err)
 	}
 
 	s.notifyStateChanged()

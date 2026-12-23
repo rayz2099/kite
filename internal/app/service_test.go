@@ -63,6 +63,7 @@ type fakeHelperHandler struct {
 	version       string
 	running       bool
 	mode          string
+	setModeErr    error
 	tunEnabled    bool
 	activeProfile string
 	lastConfig    []byte
@@ -177,6 +178,9 @@ func (f *fakeHelperHandler) ValidateCore(_ context.Context, req ipc.ValidateRequ
 func (f *fakeHelperHandler) SetMode(_ context.Context, req ipc.ModeRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.setModeErr != nil {
+		return f.setModeErr
+	}
 	if !f.running {
 		return ipc.ErrNotRunning
 	}
@@ -743,6 +747,35 @@ func TestKiteServiceSetModeValidation(t *testing.T) {
 				t.Fatalf("SetMode(%q) mode=%q, want %q", tc.mode, st.Mode, tc.want)
 			}
 		})
+	}
+}
+
+func TestKiteServiceSetModeHelperFailurePreservesState(t *testing.T) {
+	t.Parallel()
+
+	h := newTestHarness(t, nil)
+	ctx := context.Background()
+
+	// 先将持久化模式设为 global，再模拟运行中的 Helper 拒绝切换回 rule。
+	if _, err := h.svc.SetMode(ctx, "global"); err != nil {
+		t.Fatalf("initial SetMode(global): %v", err)
+	}
+	h.handler.mu.Lock()
+	h.handler.running = true
+	h.handler.mode = "global"
+	h.handler.setModeErr = ipc.ErrInvalidRequest
+	h.handler.mu.Unlock()
+
+	if _, err := h.svc.SetMode(ctx, "rule"); err == nil {
+		t.Fatal("expected SetMode(rule) error when helper rejects mode")
+	}
+
+	st, err := h.svc.store.State()
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if st.Mode != "global" {
+		t.Fatalf("persisted state.Mode = %q, want %q after helper rejection", st.Mode, "global")
 	}
 }
 
