@@ -294,3 +294,57 @@ func TestStoreRewriteCRUDAndValidation(t *testing.T) {
 		t.Fatalf("RemoveRewrite: (%+v, %v)", cfg, err)
 	}
 }
+
+func TestCaptureBufferMergesWebSocketLifecycleAndDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	buf := NewCaptureBuffer(16)
+	buf.Record(Entry{
+		SessionID:        "ws.example.com-1",
+		RequestID:        "ws-req-1",
+		Complete:         false,
+		Kind:             "websocket",
+		TLSVersion:       "TLS 1.3",
+		TLSResumed:       true,
+		EarlyDataSkipped: 224,
+		WSState:          "open",
+		Host:             "ws.example.com",
+		Method:           "GET",
+		Path:             "/socket",
+		Status:           101,
+		Timestamp:        1000,
+	})
+	buf.Record(Entry{
+		SessionID:        "ws.example.com-1",
+		RequestID:        "ws-req-1",
+		Complete:         true,
+		Kind:             "websocket",
+		WSState:          "closed",
+		WSUpFrames:       3,
+		WSDownFrames:     5,
+		WSCloseCode:      1000,
+		WSCloseReason:    "normal",
+		RequestBodySize:  120,
+		ResponseBodySize: 280,
+		Host:             "ws.example.com",
+		Method:           "GET",
+		Path:             "/socket",
+		Status:           101,
+		Timestamp:        2000,
+	})
+
+	list := buf.List(CaptureFilter{})
+	if len(list.Items) != 1 {
+		t.Fatalf("expected 1 merged item, got %d", len(list.Items))
+	}
+	item := list.Items[0]
+	if item.Kind != "websocket" || item.WSState != "closed" || !item.Complete {
+		t.Fatalf("unexpected ws state: %+v", item)
+	}
+	if item.TLSVersion != "TLS 1.3" || !item.TLSResumed || item.EarlyDataSkipped != 224 {
+		t.Fatalf("lost tls diagnostic fields on merge: %+v", item)
+	}
+	if item.WSUpFrames != 3 || item.WSDownFrames != 5 || item.WSCloseCode != 1000 || item.WSCloseReason != "normal" {
+		t.Fatalf("unexpected ws counters: %+v", item)
+	}
+}

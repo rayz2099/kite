@@ -1,11 +1,11 @@
 ---
 name: kite
-description: Control Kite desktop proxy, routing rules, MITM HTTPS/HTTP/gRPC capture, and HTTP Rewrite rules through Kite's MCP tools (`kite_*`). Includes workflow for combining Kite with Pinky (`phone_*`) to capture and inspect real mobile app network traffic.
+description: Control Kite desktop proxy, routing rules, MITM HTTPS/HTTP/gRPC/WebSocket capture, and HTTP Rewrite rules through Kite's MCP tools (`kite_*`). Includes workflow for combining Kite with Pinky (`phone_*`) to capture and inspect real mobile app network traffic.
 ---
 
 # Using Kite via MCP
 
-Kite exposes its local proxy engine, routing diagnosis, HTTPS/HTTP/gRPC MITM capture buffer, and Surge-style HTTP Rewrite rules through `kite_*` MCP tools. Use this skill whenever you need to inspect HTTP(S)/gRPC traffic, inject rewrite/mock rules, switch proxy modes/nodes, diagnose why a domain routed a certain way, or capture a mobile app's traffic together with Pinky (`phone_*`).
+Kite exposes its local proxy engine, routing diagnosis, HTTPS/HTTP/gRPC/WebSocket MITM capture buffer, and Surge-style HTTP Rewrite rules through `kite_*` MCP tools. Use this skill whenever you need to inspect HTTP(S)/gRPC/WebSocket traffic, inject rewrite/mock rules, switch proxy modes/nodes, diagnose why a domain routed a certain way, or capture a mobile app's traffic together with Pinky (`phone_*`).
 
 > **macOS CLI note**: If `kite` or `kite-cli` is not in `PATH`, invoke `/Applications/Kite.app/Contents/MacOS/Kite` directly (it supports the same CLI subcommands, including `mcp`, `mitm`, `status`, and `skill`).
 
@@ -22,6 +22,7 @@ Follow this sequence to answer questions or verify API behavior cleanly without 
 
 1. **Preflight**: Call `kite_status` and `kite_mitm_status`.
    - Ensure Core is running (`kite_core_toggle { running: true }` if stopped).
+   - Check `helperNeedsUpdate` in `kite_status`: because MITM and `sing-box` run inside the privileged `kite-helper` service, if `helperNeedsUpdate` is `true`, remind the user (or run `kite helper install`) so the daemon matches the current Kite build before debugging TLS/capture behavior.
    - Check `caTrusted`: if `false`, warn the user that macOS Root CA trust has not been installed in Kite Decrypt settings (TLS handshakes from system apps may fail until trusted).
 2. **Focus & Inject (optional)**:
    - Narrow capture scope if noisy using `kite_mitm_scope_add` (for example `process_name: ["curl"]` or `domain_suffix: ["api.example.com"]`). Leave scopes empty to capture all decrypted traffic.
@@ -32,8 +33,12 @@ Follow this sequence to answer questions or verify API behavior cleanly without 
 4. **Trigger & Inspect**:
    - Trigger the target request (via terminal command, browser, or Pinky).
    - Once the target interactions complete, call `kite_mitm_pause { paused: true }` to freeze the capture window before reading entries so background desktop traffic does not evict or clutter results.
-   - Call `kite_mitm_captures` filtered by `domain`, `process`, `clientIp`, or `search` to find entry IDs.
-   - Call `kite_mitm_detail { id }` to read headers, trailers (`responseTrailers`, e.g. `grpc-status`), and decoded request/response bodies (JSON, gRPC-Protobuf decoded wire text, or hex).
+   - Call `kite_mitm_captures` filtered by `domain`, `process`, `clientIp`, or `search` to find entry IDs. Check structured fields on each entry:
+     - `kind`: `"https"` | `"http"` | `"h2_stream"` | `"websocket"` | `"tls_error"` | `"bypass"`.
+     - `errorCategory`: `"cert_untrusted"` | `"protocol_incompat"` | `"conn_aborted"` | `"origin_error"` | `"bypass"`.
+     - TLS & 0-RTT telemetry: `tlsVersion`, `tlsResumed`, `earlyDataSkipped` (Kite automatically rejects TLS 1.3 0-RTT `early_data` per RFC 8446 §4.2.10 so iOS/macOS clients fall back cleanly to 1-RTT without triggering sticky bypass).
+     - WebSocket lifecycle (`kind: "websocket"`): `wsState` (`"open"` | `"closed"` | `"rejected"` | `"error"`), `wsUpFrames`, `wsDownFrames`, `wsCloseCode`, `wsCloseReason`.
+   - Call `kite_mitm_detail { id }` to read headers, trailers (`responseTrailers`, e.g. `grpc-status`), diagnostic/WebSocket metadata, and decoded request/response bodies (JSON, gRPC-Protobuf decoded wire text, or hex).
 5. **Clean Up & Answer**:
    - Disable MITM capture (`kite_mitm_toggle { enabled: false }`), restore `kite_mitm_pause { paused: false }`, and remove temporary mock/rewrite/scope rules unless the user asked to keep them.
    - Summarize findings directly with exact endpoints, status codes, and decoded fields.
@@ -51,7 +56,10 @@ When asked to inspect, debug, or audit a real iOS/Android app's traffic using Pi
 3. **Verify Trust Before Deep UI Walkthrough**:
    - Connect with `phone_connect { task: "Capture traffic for <App>" }` (follow all Pinky consent, privacy, and payment rules).
    - Trigger one screen refresh or launch the target app, then immediately spot-check `kite_mitm_captures { clientIp: "<phone-ip>" }`.
-   - **Distinguish untrusted CA vs. certificate pinning early**: if unrelated/system HTTPS hosts (such as `icloud.com` or `weatherkit.apple.com`) also show `mitm client handshake: EOF`, **stop the walkthrough immediately** — the phone has not enabled full trust for Kite's Root CA yet. Start onboarding and ask the user to trust the CA first. Suspect app-level certificate pinning only when other HTTPS hosts on the same phone decrypt to HTTP `200` while the target app's host alone fails TLS handshake.
+   - **Distinguish untrusted CA, pinning, and origin errors using `errorCategory`**:
+     - If unrelated/system HTTPS hosts (such as `icloud.com` or `weatherkit.apple.com`) fail with `errorCategory: "cert_untrusted"` (or handshake `conn_aborted` / `EOF` across multiple unrelated domains), **stop the walkthrough immediately** — the phone has not enabled full trust for Kite's Root CA yet. Start onboarding and ask the user to trust the CA first.
+     - Suspect app-level certificate pinning only when sibling HTTPS hosts on the same `clientIp` decrypt to HTTP `200` while a specific host fails with `cert_untrusted` (subsequent connections to pinned hosts are automatically passed through as `kind: "bypass"`, `errorCategory: "bypass"`).
+     - Treat `errorCategory: "origin_error"` (upstream timeout/reset or HTTP `429`/`5xx`) separately from local CA trust issues.
 4. **Bypass Stale App Cache During Capture**:
    - Prefer cold-launching the target app (`phone_app { action: "stop", app: "..." }` then `phone_launch`) when permitted so startup and feed requests fire cleanly.
    - If Pinky runs in `read_only` mode or the build refuses force-stop, switch tabs, pull to refresh, paginate to page 2+, and open uncached detail views to force fresh API calls.

@@ -34,6 +34,7 @@ import {
 import type { NavTab } from "../components/AppShell";
 import { CaptureFilterSidebar } from "../components/CaptureFilterSidebar";
 import { CaptureInspector } from "../components/CaptureInspector";
+import { errorCategoryMeta } from "../components/captureDiag";
 import { GlassSwitch } from "../components/GlassSwitch";
 import { useI18n } from "../i18n";
 
@@ -533,24 +534,64 @@ export function CapturePage({
                       )}
                       <div
                         className={`truncate whitespace-nowrap px-2.5 py-1.5 font-mono font-semibold ${
-                          item.status >= 400
+                          item.kind === "tls_error"
                             ? "text-rose-500"
-                            : item.status >= 300
+                            : item.kind === "bypass"
                               ? "text-amber-500"
-                              : "text-emerald-600 dark:text-emerald-400"
+                              : item.status >= 400
+                                ? "text-rose-500"
+                                : item.status >= 300
+                                  ? "text-amber-500"
+                                  : "text-emerald-600 dark:text-emerald-400"
                         }`}
                       >
-                        {item.status || "..."}
+                        {item.kind === "tls_error"
+                          ? "ERR"
+                          : item.kind === "bypass"
+                            ? "BYP"
+                            : item.status || "..."}
                       </div>
                       <div className="truncate whitespace-nowrap px-1.5 py-1.5 font-mono font-medium text-sky-600 dark:text-sky-300">
-                        {item.method}
+                        {item.kind === "tls_error" || item.kind === "bypass"
+                          ? "TLS"
+                          : item.method}
                       </div>
                       <div
-                        title={`${item.host}${item.path}`}
-                        className="truncate px-2 py-1.5 font-mono text-[var(--text-primary)]"
+                        title={`${item.host}${item.path}${item.warning ? `\n${item.warning}` : ""}`}
+                        className="flex min-w-0 items-center gap-1.5 px-2 py-1.5 font-mono text-[var(--text-primary)]"
                       >
-                        {item.host}
-                        {item.path}
+                        {item.kind === "websocket" && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-violet-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-violet-600 dark:text-violet-300">
+                            {item.wsState === "open" && (
+                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                            )}
+                            WS
+                          </span>
+                        )}
+                        {item.kind !== "websocket" &&
+                          !item.complete &&
+                          item.alpn === "h2" && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-sky-600 dark:text-sky-300">
+                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+                              H2
+                            </span>
+                          )}
+                        {(item.kind === "tls_error" || item.kind === "bypass") &&
+                          (() => {
+                            const meta = errorCategoryMeta(item.errorCategory);
+                            if (!meta) return null;
+                            return (
+                              <span
+                                className={`shrink-0 rounded px-1 py-0.5 font-sans text-[9.5px] font-semibold ${meta.className}`}
+                              >
+                                {t(meta.titleKey)}
+                              </span>
+                            );
+                          })()}
+                        <span className="min-w-0 truncate">
+                          {item.host}
+                          {item.path}
+                        </span>
                       </div>
                       <div
                         title={source}

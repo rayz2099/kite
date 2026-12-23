@@ -3,6 +3,11 @@ import { AlertTriangle, Check, Copy, Link2, Terminal, X } from "lucide-react";
 import type { Entry } from "../api/kite";
 import { useI18n } from "../i18n";
 import { CaptureBodyView, type BodyViewMode } from "./CaptureBodyView";
+import {
+  errorCategoryMeta,
+  kindLabelKey,
+  wsStateMeta,
+} from "./captureDiag";
 
 type InspectorTab =
   | "overview"
@@ -178,6 +183,8 @@ export function CaptureInspector({
   const formatLabel = formatFormatLabel(activeFormat);
   const hasTrailers =
     entry.responseTrailers && Object.keys(entry.responseTrailers).length > 0;
+  const errMeta = errorCategoryMeta(entry.errorCategory);
+  const wsMeta = wsStateMeta(entry.wsState);
 
   async function handleCurl() {
     if (!entry) {
@@ -218,22 +225,57 @@ export function CaptureInspector({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-sky-600 dark:text-sky-300">
-                {entry.method}
+                {entry.kind === "tls_error" || entry.kind === "bypass"
+                  ? "TLS"
+                  : entry.method}
               </span>
               <span
                 className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
-                  entry.status >= 400
+                  entry.kind === "tls_error"
                     ? "bg-rose-500/15 text-rose-600 dark:text-rose-300"
-                    : entry.status >= 300
+                    : entry.kind === "bypass"
                       ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
-                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                      : entry.status >= 400
+                        ? "bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                        : entry.status >= 300
+                          ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                          : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
                 }`}
               >
-                {entry.status || "-"}
+                {entry.kind === "tls_error"
+                  ? "ERR"
+                  : entry.kind === "bypass"
+                    ? "BYP"
+                    : entry.status || "-"}
               </span>
+              {entry.kind === "websocket" && (
+                <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-600 dark:text-violet-300">
+                  WS
+                </span>
+              )}
               {entry.alpn && (
                 <span className="rounded bg-[var(--glass-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                  {entry.alpn}
+                  {entry.alpn === "h2" ? "H2" : entry.alpn === "http/1.1" ? "H1" : entry.alpn}
+                </span>
+              )}
+              {entry.tlsVersion && (
+                <span className="rounded bg-[var(--glass-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                  {entry.tlsVersion}
+                </span>
+              )}
+              {entry.tlsResumed && (
+                <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                  {t("capture.tlsResumed")}
+                </span>
+              )}
+              {Boolean(entry.earlyDataSkipped && entry.earlyDataSkipped > 0) && (
+                <span className="rounded bg-sky-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                  {t("capture.earlyDataSkipped")}
+                </span>
+              )}
+              {wsMeta && (
+                <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${wsMeta.className}`}>
+                  {t(wsMeta.labelKey)}
                 </span>
               )}
               <span className="font-mono text-[11px] text-[var(--text-muted)]">
@@ -287,16 +329,31 @@ export function CaptureInspector({
         </div>
 
         {(entry.warning ||
+          errMeta ||
           !entry.complete ||
           entry.requestBodyTruncated ||
           entry.responseBodyTruncated) && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/12 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            {!entry.complete && <span>{t("capture.streamingNotice")}</span>}
-            {(entry.requestBodyTruncated || entry.responseBodyTruncated) && (
-              <span>{t("capture.truncatedNotice")}</span>
+          <div className="space-y-1 rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+            <div className="flex flex-wrap items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              {errMeta && (
+                <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${errMeta.className}`}>
+                  {t(errMeta.titleKey)}
+                </span>
+              )}
+              {!entry.complete && entry.kind !== "websocket" && (
+                <span>{t("capture.streamingNotice")}</span>
+              )}
+              {(entry.requestBodyTruncated || entry.responseBodyTruncated) && (
+                <span>{t("capture.truncatedNotice")}</span>
+              )}
+              {entry.warning && <span className="font-mono">{entry.warning}</span>}
+            </div>
+            {errMeta?.hintKey && (
+              <div className="pl-5 text-[10.5px] text-[var(--text-secondary)]">
+                {t(errMeta.hintKey)}
+              </div>
             )}
-            {entry.warning && <span className="font-mono">{entry.warning}</span>}
           </div>
         )}
 
@@ -386,6 +443,50 @@ export function CaptureInspector({
             <span className="font-mono">{entry.clientIp || "-"}</span>
             <span className="text-[var(--text-muted)]">{t("capture.overviewAlpn")}</span>
             <span className="font-mono">{entry.alpn || "-"}</span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewKind")}</span>
+            <span className="font-mono">{t(kindLabelKey(entry.kind))}</span>
+            <span className="text-[var(--text-muted)]">{t("capture.overviewSession")}</span>
+            <span className="break-all font-mono">{entry.sessionId || "-"}</span>
+            {(entry.tlsVersion || entry.tlsResumed) && (
+              <>
+                <span className="text-[var(--text-muted)]">{t("capture.overviewTls")}</span>
+                <span className="font-mono">
+                  {[entry.tlsVersion, entry.tlsResumed ? t("capture.tlsResumed") : ""]
+                    .filter(Boolean)
+                    .join(" · ") || "-"}
+                </span>
+              </>
+            )}
+            {Boolean(entry.earlyDataSkipped && entry.earlyDataSkipped > 0) && (
+              <>
+                <span className="text-[var(--text-muted)]">{t("capture.overviewEarlyData")}</span>
+                <span className="font-mono">
+                  {formatByteCount(entry.earlyDataSkipped ?? 0)}
+                </span>
+              </>
+            )}
+            {entry.kind === "websocket" && (
+              <>
+                <span className="text-[var(--text-muted)]">{t("capture.overviewWsState")}</span>
+                <span className="font-mono">
+                  {wsMeta ? t(wsMeta.labelKey) : entry.wsState || "-"}
+                </span>
+                <span className="text-[var(--text-muted)]">{t("capture.overviewWsFrames")}</span>
+                <span className="font-mono">
+                  ↑ {entry.wsUpFrames ?? 0} ({formatByteCount(entry.requestBodySize)}) / ↓{" "}
+                  {entry.wsDownFrames ?? 0} ({formatByteCount(entry.responseBodySize)})
+                </span>
+                {Boolean(entry.wsCloseCode) && (
+                  <>
+                    <span className="text-[var(--text-muted)]">{t("capture.overviewWsClose")}</span>
+                    <span className="font-mono">
+                      {entry.wsCloseCode}
+                      {entry.wsCloseReason ? ` (${entry.wsCloseReason})` : ""}
+                    </span>
+                  </>
+                )}
+              </>
+            )}
             <span className="text-[var(--text-muted)]">{t("capture.overviewReqSize")}</span>
             <span className="font-mono">{formatByteCount(entry.requestBodySize)}</span>
             <span className="text-[var(--text-muted)]">{t("capture.overviewRespSize")}</span>

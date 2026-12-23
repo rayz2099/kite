@@ -29,6 +29,16 @@ type Entry struct {
 	SessionID             string              `json:"sessionId"`
 	RequestID             string              `json:"requestId,omitempty"`
 	Complete              bool                `json:"complete"`
+	Kind                  string              `json:"kind,omitempty"`
+	ErrorCategory         string              `json:"errorCategory,omitempty"`
+	TLSVersion            string              `json:"tlsVersion,omitempty"`
+	TLSResumed            bool                `json:"tlsResumed,omitempty"`
+	EarlyDataSkipped      int64               `json:"earlyDataSkipped,omitempty"`
+	WSState               string              `json:"wsState,omitempty"`
+	WSUpFrames            int64               `json:"wsUpFrames,omitempty"`
+	WSDownFrames          int64               `json:"wsDownFrames,omitempty"`
+	WSCloseCode           int                 `json:"wsCloseCode,omitempty"`
+	WSCloseReason         string              `json:"wsCloseReason,omitempty"`
 	Timestamp             int64               `json:"timestamp"`
 	DurationMs            int64               `json:"durationMs"`
 	Scheme                string              `json:"scheme"`
@@ -66,7 +76,18 @@ type Entry struct {
 // EntrySummary 为列表视图提供的轻量摘要（不携带大体积请求/响应 Body）。
 type EntrySummary struct {
 	ID               string `json:"id"`
+	SessionID        string `json:"sessionId,omitempty"`
 	Complete         bool   `json:"complete"`
+	Kind             string `json:"kind,omitempty"`
+	ErrorCategory    string `json:"errorCategory,omitempty"`
+	TLSVersion       string `json:"tlsVersion,omitempty"`
+	TLSResumed       bool   `json:"tlsResumed,omitempty"`
+	EarlyDataSkipped int64  `json:"earlyDataSkipped,omitempty"`
+	WSState          string `json:"wsState,omitempty"`
+	WSUpFrames       int64  `json:"wsUpFrames,omitempty"`
+	WSDownFrames     int64  `json:"wsDownFrames,omitempty"`
+	WSCloseCode      int    `json:"wsCloseCode,omitempty"`
+	WSCloseReason    string `json:"wsCloseReason,omitempty"`
 	Timestamp        int64  `json:"timestamp"`
 	DurationMs       int64  `json:"durationMs"`
 	Scheme           string `json:"scheme"`
@@ -221,6 +242,36 @@ func mergeCaptureEntry(prev, next Entry) Entry {
 	if merged.Scheme == "" {
 		merged.Scheme = prev.Scheme
 	}
+	if merged.Kind == "" {
+		merged.Kind = prev.Kind
+	}
+	if merged.ErrorCategory == "" {
+		merged.ErrorCategory = prev.ErrorCategory
+	}
+	if merged.TLSVersion == "" {
+		merged.TLSVersion = prev.TLSVersion
+	}
+	if !merged.TLSResumed && prev.TLSResumed {
+		merged.TLSResumed = true
+	}
+	if merged.EarlyDataSkipped == 0 && prev.EarlyDataSkipped > 0 {
+		merged.EarlyDataSkipped = prev.EarlyDataSkipped
+	}
+	if merged.WSState == "" {
+		merged.WSState = prev.WSState
+	}
+	if merged.WSUpFrames == 0 && prev.WSUpFrames > 0 {
+		merged.WSUpFrames = prev.WSUpFrames
+	}
+	if merged.WSDownFrames == 0 && prev.WSDownFrames > 0 {
+		merged.WSDownFrames = prev.WSDownFrames
+	}
+	if merged.WSCloseCode == 0 && prev.WSCloseCode != 0 {
+		merged.WSCloseCode = prev.WSCloseCode
+	}
+	if merged.WSCloseReason == "" {
+		merged.WSCloseReason = prev.WSCloseReason
+	}
 	if len(merged.RequestHeaders) == 0 {
 		merged.RequestHeaders = prev.RequestHeaders
 	}
@@ -345,7 +396,18 @@ func populateEntryPreview(entry *Entry) {
 func summarizeEntry(e Entry) EntrySummary {
 	return EntrySummary{
 		ID:               e.ID,
+		SessionID:        e.SessionID,
 		Complete:         e.Complete,
+		Kind:             e.Kind,
+		ErrorCategory:    e.ErrorCategory,
+		TLSVersion:       e.TLSVersion,
+		TLSResumed:       e.TLSResumed,
+		EarlyDataSkipped: e.EarlyDataSkipped,
+		WSState:          e.WSState,
+		WSUpFrames:       e.WSUpFrames,
+		WSDownFrames:     e.WSDownFrames,
+		WSCloseCode:      e.WSCloseCode,
+		WSCloseReason:    e.WSCloseReason,
 		Timestamp:        e.Timestamp,
 		DurationMs:       e.DurationMs,
 		Scheme:           e.Scheme,

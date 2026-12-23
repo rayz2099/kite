@@ -147,6 +147,16 @@ export interface Entry {
   sessionId: string;
   requestId?: string;
   complete: boolean;
+  kind?: string;
+  errorCategory?: string;
+  tlsVersion?: string;
+  tlsResumed?: boolean;
+  earlyDataSkipped?: number;
+  wsState?: string;
+  wsUpFrames?: number;
+  wsDownFrames?: number;
+  wsCloseCode?: number;
+  wsCloseReason?: string;
   timestamp: number;
   durationMs: number;
   scheme: string;
@@ -184,7 +194,18 @@ export interface Entry {
 /** EntrySummary 为列表视图提供的轻量摘要（不携带大体积请求/响应 Body）。 */
 export interface EntrySummary {
   id: string;
+  sessionId?: string;
   complete: boolean;
+  kind?: string;
+  errorCategory?: string;
+  tlsVersion?: string;
+  tlsResumed?: boolean;
+  earlyDataSkipped?: number;
+  wsState?: string;
+  wsUpFrames?: number;
+  wsDownFrames?: number;
+  wsCloseCode?: number;
+  wsCloseReason?: string;
   timestamp: number;
   durationMs: number;
   scheme: string;
