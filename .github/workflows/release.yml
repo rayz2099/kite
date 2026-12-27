@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      app_version: ${{ steps.meta.outputs.app_version }}
       matrix: ${{ steps.meta.outputs.matrix }}
     steps:
       - name: Checkout repository
@@ -38,8 +39,9 @@ jobs:
             resolved_version="${{ inputs.version || 'v0.0.1' }}"
           fi
           echo "version=${resolved_version}" >> "${GITHUB_OUTPUT}"
+          echo "app_version=${resolved_version#v}" >> "${GITHUB_OUTPUT}"
 
-          echo 'matrix={"include":[{"goos":"darwin","goarch":"arm64","runner":"macos-15"},{"goos":"darwin","goarch":"amd64","runner":"macos-15"},{"goos":"windows","goarch":"amd64","runner":"ubuntu-latest"},{"goos":"windows","goarch":"arm64","runner":"ubuntu-latest"},{"goos":"linux","goarch":"amd64","runner":"ubuntu-latest"},{"goos":"linux","goarch":"arm64","runner":"ubuntu-latest"}]}' >> "${GITHUB_OUTPUT}"
+          echo 'matrix={"include":[{"goos":"darwin","goarch":"arm64","runner":"ubuntu-24.04"},{"goos":"darwin","goarch":"amd64","runner":"ubuntu-24.04"},{"goos":"windows","goarch":"amd64","runner":"ubuntu-latest"},{"goos":"windows","goarch":"arm64","runner":"ubuntu-latest"},{"goos":"linux","goarch":"amd64","runner":"ubuntu-latest"},{"goos":"linux","goarch":"arm64","runner":"ubuntu-latest"}]}' >> "${GITHUB_OUTPUT}"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -156,7 +158,7 @@ jobs:
             -o dist-mygo
           )
           if [[ "${TARGET_GOOS}" == "darwin" ]]; then
-            ARGS+=(-sign -)
+            ARGS+=(-sign - -skip-dmg)
           fi
 
           go tool mygo build "${ARGS[@]}"
@@ -167,12 +169,12 @@ jobs:
           shopt -s nullglob
           case "${TARGET_GOOS}" in
             darwin)
-              files=("${OUT_DIR}"/*.dmg)
-              if (( ${#files[@]} == 0 )); then
-                echo "Expected .dmg installer in ${OUT_DIR}, found none" >&2
+              APP_BUNDLE="${OUT_DIR}/Kite.app"
+              if [[ ! -d "${APP_BUNDLE}" || ! -f "${APP_BUNDLE}/Contents/Resources/kite-helper" ]]; then
+                echo "Expected assembled ${APP_BUNDLE} with Contents/Resources/kite-helper" >&2
+                find "${OUT_DIR}" -maxdepth 4 -ls >&2
                 exit 1
               fi
-              cp "${files[0]}" "release-assets/kite-${VERSION}-darwin-${TARGET_GOARCH}.dmg"
               ;;
             windows)
               files=("${OUT_DIR}"/*-setup-*.exe)
@@ -252,6 +254,40 @@ jobs:
           esac
 
           ls -lh release-assets/
+
+      - name: Cache macOS cross-packaging tools
+        if: ${{ matrix.goos == 'darwin' }}
+        uses: actions/cache@v4
+        with:
+          path: .macos-cross-cache
+          key: macos-cross-v1.1.0-12.0
+
+      - name: Setup macOS cross-packaging tools
+        if: ${{ matrix.goos == 'darwin' }}
+        uses: ShintoKosei/macos-cross-action/actions/setup@v1.1.0
+        with:
+          accept-apple-sdk-license: 'true'
+          deployment-target: '12.0'
+          sdk-cache-dir: .macos-cross-cache
+
+      - name: Sign and package macOS .dmg via macos-cross-action
+        if: ${{ matrix.goos == 'darwin' }}
+        uses: ShintoKosei/macos-cross-action/actions/package@v1.1.0
+        with:
+          app-name: Kite
+          bundle-id: top.linran.kite
+          version: ${{ needs.frontend.outputs.app_version }}
+          short-version: ${{ needs.frontend.outputs.app_version }}
+          min-macos-version: '12.0'
+          app-bundle: dist-mygo/darwin-${{ matrix.goarch }}/Kite.app
+          strip-symbols: 'false'
+          codesign-identity: adhoc
+          build-dmg: 'true'
+          dmg-out: release-assets/kite-${{ needs.frontend.outputs.version }}-darwin-${{ matrix.goarch }}.dmg
+
+      - name: Verify macOS release artifact
+        if: ${{ matrix.goos == 'darwin' }}
+        run: ls -lh release-assets/
 
       - name: Upload target installer
         uses: actions/upload-artifact@v4
