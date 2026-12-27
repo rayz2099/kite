@@ -77,6 +77,7 @@ const INITIAL_SETTINGS: Settings = {
   vpnExcludeCidrs: [],
   vpnInternalDomains: [],
   vpnBypassProcesses: [],
+  preferIpv6: false,
   mode: "rule",
   logLevel: "error",
   logDir: "",
@@ -760,7 +761,16 @@ export function App() {
         />
       )}
 
-      {activeTab === "rules" && <RulesPage onError={setErrorMsg} />}
+      {activeTab === "rules" && (
+        <RulesPage
+          onError={setErrorMsg}
+          onDNSChanged={() => {
+            void getSettings()
+              .then(setSettings)
+              .catch(() => {});
+          }}
+        />
+      )}
 
       {activeTab === "sources" && (
         <SourcesPage

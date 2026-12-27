@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rayz2099/kite/internal/dns"
 	"github.com/rayz2099/kite/internal/logging"
 	"github.com/rayz2099/kite/internal/mitm"
 	"github.com/rayz2099/kite/internal/profile"
@@ -73,6 +74,11 @@ func (s *KiteService) GetSettings(_ context.Context) (Settings, error) {
 		return Settings{}, fmt.Errorf("read profile state: %w", err)
 	}
 
+	preferIPv6 := false
+	if dnsCfg, dnsErr := s.dnsStore.Load(); dnsErr == nil {
+		preferIPv6 = dnsCfg.Normalize().Strategy == dns.StrategyPreferIPv6
+	}
+
 	return Settings{
 		Theme:              st.Theme,
 		Language:           st.Language,
@@ -95,6 +101,7 @@ func (s *KiteService) GetSettings(_ context.Context) (Settings, error) {
 		VPNExcludeCIDRs:     slices.Clone(st.VPNExcludeCIDRs),
 		VPNInternalDomains:  slices.Clone(st.VPNInternalDomains),
 		VPNBypassProcesses:  slices.Clone(st.VPNBypassProcesses),
+		PreferIPv6:          preferIPv6,
 	}, nil
 }
 
@@ -163,6 +170,28 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 		return Settings{}, fmt.Errorf("validate settings: %w", err)
 	}
 
+	var (
+		dnsChanged bool
+		prevDNS    dns.Config
+		nextDNS    dns.Config
+	)
+	// 单一事实源：优先走 IPv6 开关直接映射到 dns.json 的 strategy（开 -> prefer_ipv6，关 -> ipv4_only），
+	// 仅在原先处于 prefer_ipv6 时关闭回落到 ipv4_only，避免覆盖用户手选的 prefer_ipv4。
+	if req.PreferIPv6 != nil {
+		loadedDNS, dnsErr := s.dnsStore.Load()
+		if dnsErr != nil {
+			return Settings{}, fmt.Errorf("load dns config: %w", dnsErr)
+		}
+		prevDNS = loadedDNS
+		nextDNS = loadedDNS
+		if *req.PreferIPv6 {
+			nextDNS.Strategy = dns.StrategyPreferIPv6
+		} else if loadedDNS.Normalize().Strategy == dns.StrategyPreferIPv6 {
+			nextDNS.Strategy = dns.StrategyIPv4Only
+		}
+		dnsChanged = nextDNS.Normalize().Strategy != prevDNS.Normalize().Strategy
+	}
+
 	proxyChanged := normalized.TUNEnabled != current.TUNEnabled ||
 		normalized.SystemProxyEnabled != current.SystemProxyEnabled ||
 		normalized.AllowLAN != current.AllowLAN ||
@@ -170,14 +199,24 @@ func (s *KiteService) UpdateSettings(ctx context.Context, req UpdateSettingsRequ
 		normalized.VPNCompatEnabled() != current.VPNCompatEnabled() ||
 		!slices.Equal(normalized.VPNExcludeCIDRs, current.VPNExcludeCIDRs) ||
 		!slices.Equal(normalized.VPNInternalDomains, current.VPNInternalDomains) ||
-		!slices.Equal(normalized.VPNBypassProcesses, current.VPNBypassProcesses)
+		!slices.Equal(normalized.VPNBypassProcesses, current.VPNBypassProcesses) ||
+		dnsChanged
 	sysProxyChanged := normalized.SystemProxyEnabled != current.SystemProxyEnabled ||
 		(normalized.SystemProxyEnabled && normalized.MixedPort != current.MixedPort)
 	modeChanged := normalized.Mode != current.Mode
 	themeChanged := normalized.Theme != current.Theme
 	logLevelChanged := normalized.LogLevel != current.LogLevel
 
+	if dnsChanged {
+		if _, err := s.dnsStore.Save(nextDNS); err != nil {
+			return Settings{}, fmt.Errorf("save dns strategy: %w", err)
+		}
+	}
+
 	if err := s.applyRuntimeSettingsIfRunning(ctx, normalized, proxyChanged, modeChanged, sysProxyChanged); err != nil {
+		if dnsChanged {
+			_, _ = s.dnsStore.Save(prevDNS)
+		}
 		return Settings{}, err
 	}
 

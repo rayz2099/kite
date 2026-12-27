@@ -62,6 +62,7 @@ type RulesTab = "routing" | "rulesets" | "dns";
 
 interface RulesPageProps {
   onError: (msg: string | null) => void;
+  onDNSChanged?: () => void;
 }
 
 const DEFAULT_PRESETS: Presets = {
@@ -80,7 +81,7 @@ const DEFAULT_RULE_CONFIG: RuleConfig = {
 const DEFAULT_DNS_CONFIG: DnsConfig = {
   directServer: "https://doh.pub/dns-query",
   remoteServer: "https://dns.google/dns-query",
-  strategy: "prefer_ipv4",
+  strategy: "ipv4_only",
   hosts: [],
 };
 
@@ -192,7 +193,7 @@ function actionPillClass(action: string): string {
 }
 
 /** 规则页：Surge macOS Liquid Glass 风格三段式分流控制台（路由 / 规则集 / DNS）。 */
-export function RulesPage({ onError }: RulesPageProps) {
+export function RulesPage({ onError, onDNSChanged }: RulesPageProps) {
   const { locale, t } = useI18n();
   const [subTab, setSubTab] = useState<RulesTab>("routing");
   const [loading, setLoading] = useState(true);
@@ -552,6 +553,7 @@ export function RulesPage({ onError }: RulesPageProps) {
         strategy: updated.strategy,
         hosts: updated.hosts ?? [],
       });
+      onDNSChanged?.();
       setDnsSavedFlash(true);
       window.setTimeout(() => {
         setDnsSavedFlash(false);
@@ -574,6 +576,7 @@ export function RulesPage({ onError }: RulesPageProps) {
         strategy: reset.strategy,
         hosts: reset.hosts ?? [],
       });
+      onDNSChanged?.();
     } catch (err) {
       onError(toErrorMessage(err));
     } finally {
@@ -1060,7 +1063,7 @@ export function RulesPage({ onError }: RulesPageProps) {
                   </div>
                   <div className="relative inline-flex items-center">
                     <select
-                      value={dnsDraft.strategy || "prefer_ipv4"}
+                      value={dnsDraft.strategy || "ipv4_only"}
                       onChange={(e) =>
                         setDnsDraft((prev) => ({
                           ...prev,

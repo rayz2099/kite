@@ -1,12 +1,15 @@
 package profile
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/rayz2099/kite/internal/dns"
@@ -14,7 +17,11 @@ import (
 	"github.com/rayz2099/kite/internal/rule"
 )
 
-const defaultCacheFileName = "cache.db"
+const (
+	defaultCacheFileName  = "cache.db"
+	defaultTUNIPv4Address = "198.18.0.1/30"
+	defaultTUNIPv6Address = "fdfe:dcba:9876::1/126"
+)
 
 //go:embed templates/tun.json
 var templateFS embed.FS
@@ -432,7 +439,7 @@ func ensureNativeTUNInbound(doc map[string]any, platform string) {
 	defaultTUN := map[string]any{
 		"type":                  "tun",
 		"tag":                   "tun-in",
-		"address":               []any{"198.18.0.1/30"},
+		"address":               []any{defaultTUNIPv4Address, defaultTUNIPv6Address},
 		"auto_route":            true,
 		"strict_route":          false,
 		"stack":                 "mixed",
@@ -453,6 +460,9 @@ func applyKiteRules(doc map[string]any, opts SynthOptions) {
 	ensureKiteOutbounds(doc)
 	normalizeOutboundDomainResolvers(doc)
 
+	effectiveStrategy := cmp.Or(opts.DNSConfig.Normalize().Strategy, dns.StrategyIPv4Only)
+	applyOutboundDomainStrategy(doc, effectiveStrategy)
+
 	dnsOpts := dns.BuildOptions{
 		Config:                 *opts.DNSConfig,
 		CNDirect:               opts.RuleConfig.Presets.CNDirect,
@@ -470,6 +480,7 @@ func applyKiteRules(doc map[string]any, opts SynthOptions) {
 		VPNCompat:          opts.VPNCompat,
 		VPNInternalDomains: opts.VPNInternalDomains,
 		VPNBypassProcesses: opts.VPNBypassProcesses,
+		ResolveStrategy:    effectiveStrategy,
 		Config:             *opts.RuleConfig,
 		RuleSets:           opts.RuleSets,
 		CustomRuleSetRefs:  opts.CustomRuleSetRefs,
@@ -654,6 +665,75 @@ func remapLegacyDNSTag(tag string) (string, bool) {
 	}
 }
 
+// applyOutboundDomainStrategy 让 direct-out/internal-out 与未锁定策略的域名型代理节点统一跟随当前 DNS 策略，
+// 同时跳过 IPv4/IPv6 字面量节点与已显式指定 strategy 的节点。
+func applyOutboundDomainStrategy(doc map[string]any, strategy string) {
+	outbounds, ok := doc["outbounds"].([]any)
+	if !ok {
+		return
+	}
+	for _, item := range outbounds {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		tag, _ := obj["tag"].(string)
+		switch tag {
+		case rule.OutboundDirect:
+			obj["domain_resolver"] = map[string]any{
+				"server":   dns.ServerTagDirect,
+				"strategy": strategy,
+			}
+			continue
+		case "internal-out":
+			obj["domain_resolver"] = map[string]any{
+				"server":   dns.ServerTagSystem,
+				"strategy": strategy,
+			}
+			continue
+		}
+
+		outType, _ := obj["type"].(string)
+		switch outType {
+		case "selector", "urltest", "direct", "block", "dns", "":
+			continue
+		}
+		server, _ := obj["server"].(string)
+		server = strings.TrimSpace(server)
+		if server == "" {
+			continue
+		}
+		if _, err := netip.ParseAddr(server); err == nil {
+			continue
+		}
+
+		raw, exists := obj["domain_resolver"]
+		if !exists || raw == nil {
+			obj["domain_resolver"] = map[string]any{
+				"server":   dns.ServerTagDial,
+				"strategy": strategy,
+			}
+			continue
+		}
+		switch val := raw.(type) {
+		case string:
+			trimmed := strings.TrimSpace(val)
+			if trimmed == "" {
+				trimmed = dns.ServerTagDial
+			}
+			obj["domain_resolver"] = map[string]any{
+				"server":   trimmed,
+				"strategy": strategy,
+			}
+		case map[string]any:
+			existingStrat, _ := val["strategy"].(string)
+			if strings.TrimSpace(existingStrat) == "" {
+				val["strategy"] = strategy
+			}
+		}
+	}
+}
+
 func stringsToAnySlice(src []string) []any {
 	dst := make([]any, len(src))
 	for i, s := range src {
@@ -713,8 +793,50 @@ func applyLocalOverrides(doc map[string]any, opts SynthOptions) {
 		}
 	}
 
+	if opts.TUNEnabled {
+		ensureTUNIPv6Address(doc)
+	}
 	applyTUNRouteExcludes(doc, opts)
 	applyMITMConfig(doc, opts.MITM)
+}
+
+// ensureTUNIPv6Address 为缺少 IPv6 前缀的 tun-in 补齐 ULA 地址以开启双栈 auto_route 防泄漏，
+// 若原生配置已声明自定义 IPv6 前缀（含 legacy inet6_address）则保持不动。
+func ensureTUNIPv6Address(doc map[string]any) {
+	inbounds, ok := doc["inbounds"].([]any)
+	if !ok {
+		return
+	}
+	for _, item := range inbounds {
+		obj, ok := item.(map[string]any)
+		if !ok || !isTUNInbound(obj) {
+			continue
+		}
+		if hasIPv6Prefix(obj["inet6_address"]) || hasIPv6Prefix(obj["address"]) {
+			continue
+		}
+		addrs, _ := obj["address"].([]any)
+		addrs = append(slices.Clone(addrs), defaultTUNIPv6Address)
+		obj["address"] = addrs
+	}
+}
+
+func hasIPv6Prefix(raw any) bool {
+	list, ok := raw.([]any)
+	if !ok {
+		return false
+	}
+	for _, elem := range list {
+		str, ok := elem.(string)
+		if !ok {
+			continue
+		}
+		pfx, err := netip.ParsePrefix(strings.TrimSpace(str))
+		if err == nil && pfx.Addr().Is6() {
+			return true
+		}
+	}
+	return false
 }
 
 var (

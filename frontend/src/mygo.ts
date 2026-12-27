@@ -388,6 +388,7 @@ export interface Settings {
   vpnExcludeCidrs: string[];
   vpnInternalDomains: string[];
   vpnBypassProcesses: string[];
+  preferIpv6: boolean;
 }
 
 /** SkillTarget 描述单一外部 Agent（如 Claude Code、Codex、Antigravity、Cursor）的 Kite Skill 安装状态。 */
@@ -489,6 +490,7 @@ export interface UpdateSettingsRequest {
   vpnExcludeCidrs?: string[];
   vpnInternalDomains?: string[];
   vpnBypassProcesses?: string[];
+  preferIpv6?: boolean;
 }
 
 // ---- Services ----

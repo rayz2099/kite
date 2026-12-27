@@ -19,8 +19,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.RemoteServer != DefaultRemoteServer {
 		t.Fatalf("RemoteServer = %q, want %q", cfg.RemoteServer, DefaultRemoteServer)
 	}
-	if cfg.Strategy != StrategyPreferIPv4 {
-		t.Fatalf("Strategy = %q, want %q", cfg.Strategy, StrategyPreferIPv4)
+	if cfg.Strategy != StrategyIPv4Only {
+		t.Fatalf("Strategy = %q, want %q", cfg.Strategy, StrategyIPv4Only)
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("DefaultConfig().Validate() unexpected error: %v", err)
@@ -269,8 +269,8 @@ func TestBuildDNSComplianceAndOrder(t *testing.T) {
 		if out["final"] != ServerTagRemote {
 			t.Fatalf("final = %v, want %q", out["final"], ServerTagRemote)
 		}
-		if out["strategy"] != StrategyPreferIPv4 {
-			t.Fatalf("strategy = %v, want %q", out["strategy"], StrategyPreferIPv4)
+		if out["strategy"] != StrategyIPv4Only {
+			t.Fatalf("strategy = %v, want %q", out["strategy"], StrategyIPv4Only)
 		}
 		if out["cache_capacity"] != cacheCapacity {
 			t.Fatalf("cache_capacity = %v, want %d", out["cache_capacity"], cacheCapacity)

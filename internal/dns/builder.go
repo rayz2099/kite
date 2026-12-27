@@ -178,7 +178,7 @@ func BuildDNS(opts BuildOptions) map[string]any {
 		})
 	}
 
-	strategy := cmp.Or(cfg.Strategy, StrategyPreferIPv4)
+	strategy := cmp.Or(cfg.Strategy, StrategyIPv4Only)
 
 	return map[string]any{
 		"servers":        servers,

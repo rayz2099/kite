@@ -234,6 +234,7 @@ export const en = {
   "settings.allowLan": "Allow LAN",
   "settings.copyLanAddr": "Copy LAN Proxy Address",
   "settings.mixedPort": "Mixed Port",
+  "settings.preferIpv6": "Prefer IPv6",
 
   "settings.vpnCompatTitle": "VPN Compatibility / Bypass Private TUN",
   "settings.vpnCompatDesc": "Automatically exclude private CIDRs and common enterprise VPN processes (eTrust, Sangfor, GlobalProtect) from TUN hijacking.",

@@ -147,6 +147,7 @@ func newSettingsSetCmd(rt *cliRuntime) *cobra.Command {
 		autoCheckUpdate     bool
 		updateIntervalHours int
 		vpnCompat           bool
+		preferIPv6          bool
 	)
 	cmd := &cobra.Command{
 		Use:   "set",
@@ -216,6 +217,10 @@ func newSettingsSetCmd(rt *cliRuntime) *cobra.Command {
 				req.VPNCompat = &vpnCompat
 				changed = true
 			}
+			if f.Changed("prefer-ipv6") {
+				req.PreferIPv6 = &preferIPv6
+				changed = true
+			}
 			if !changed {
 				return fmt.Errorf("specify at least one setting flag to update")
 			}
@@ -245,6 +250,7 @@ func newSettingsSetCmd(rt *cliRuntime) *cobra.Command {
 	f.BoolVar(&autoCheckUpdate, "auto-check-update", true, "Automatically check for updates")
 	f.IntVar(&updateIntervalHours, "update-interval", 6, "Update check interval in hours")
 	f.BoolVar(&vpnCompat, "vpn-compat", true, "Bypass private/enterprise VPN subnets in TUN and allow VPN processes direct")
+	f.BoolVar(&preferIPv6, "prefer-ipv6", false, "Prefer IPv6 resolution and routing (sets DNS strategy to prefer_ipv6)")
 	return cmd
 }
 
@@ -411,6 +417,7 @@ func printSettingsText(p *printer, st app.Settings) error {
 		{"Allow LAN", boolWord(st.AllowLAN)},
 		{"Mixed Port", strconv.Itoa(st.MixedPort)},
 		{"VPN Compat", boolWord(st.VPNCompat)},
+		{"Prefer IPv6", boolWord(st.PreferIPv6)},
 		{"Auto Start Proxy", boolWord(st.AutoStartProxy)},
 		{"Tray Speed", boolWord(st.ShowTraySpeed)},
 		{"Log Level", strings.ToLower(st.LogLevel)},

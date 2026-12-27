@@ -1,6 +1,7 @@
 package rule
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -18,6 +19,7 @@ type BuildOptions struct {
 	VPNCompat          bool
 	VPNInternalDomains []string
 	VPNBypassProcesses []string
+	ResolveStrategy    string
 	Config             Config
 	RuleSets           []map[string]any
 	CustomRuleSetRefs  []CustomRuleSetRef
@@ -139,12 +141,13 @@ func BuildRoute(opts BuildOptions) map[string]any {
 		)
 	}
 
-	// 11. TUN 兜底解析为 IPv4，减少双栈环境下的连接超时与回退抖动。
+	// 11. TUN 兜底解析跟随 DNS 策略（默认 ipv4_only，开启优先 IPv6 时切为 prefer_ipv6），减少双栈抖动与黑洞。
 	if opts.TUNEnabled {
+		strategy := cmp.Or(strings.ToLower(strings.TrimSpace(opts.ResolveStrategy)), "ipv4_only")
 		rules = append(rules, map[string]any{
 			"inbound":  "tun-in",
 			"action":   "resolve",
-			"strategy": "ipv4_only",
+			"strategy": strategy,
 		})
 	}
 

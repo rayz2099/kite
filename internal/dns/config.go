@@ -80,11 +80,12 @@ type parsedServer struct {
 }
 
 // DefaultConfig 返回开箱即用的分流 DNS 默认配置。
+// 配合双栈 TUN 防泄漏时默认采用 ipv4_only，避免在纯 IPv4 Wi-Fi 或无 IPv6 出口的节点上产生黑洞。
 func DefaultConfig() Config {
 	return Config{
 		DirectServer: DefaultDirectServer,
 		RemoteServer: DefaultRemoteServer,
-		Strategy:     StrategyPreferIPv4,
+		Strategy:     StrategyIPv4Only,
 		Hosts:        []HostEntry{},
 	}
 }

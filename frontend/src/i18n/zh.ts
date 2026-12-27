@@ -236,6 +236,7 @@ export const zh: Messages = {
   "settings.allowLan": "允许局域网",
   "settings.copyLanAddr": "复制局域网代理地址",
   "settings.mixedPort": "混合端口",
+  "settings.preferIpv6": "优先使用 IPv6",
 
   "settings.vpnCompatTitle": "VPN 兼容 / 绕过私网 TUN",
   "settings.vpnCompatDesc": "自动排除私网段与常见企业 VPN 客户端进程（如 eTrust/深信服/PanGP），避免 TUN 抢占隧道路由。",

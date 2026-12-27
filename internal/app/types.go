@@ -80,6 +80,7 @@ type Settings struct {
 	VPNExcludeCIDRs     []string `json:"vpnExcludeCidrs"`
 	VPNInternalDomains  []string `json:"vpnInternalDomains"`
 	VPNBypassProcesses  []string `json:"vpnBypassProcesses"`
+	PreferIPv6          bool     `json:"preferIpv6"`
 }
 
 // UpdateSettingsRequest 描述设置页的增量更新请求，仅非空指针字段会覆盖对应持久化设置。
@@ -101,6 +102,7 @@ type UpdateSettingsRequest struct {
 	VPNExcludeCIDRs     *[]string `json:"vpnExcludeCidrs,omitempty"`
 	VPNInternalDomains  *[]string `json:"vpnInternalDomains,omitempty"`
 	VPNBypassProcesses  *[]string `json:"vpnBypassProcesses,omitempty"`
+	PreferIPv6          *bool     `json:"preferIpv6,omitempty"`
 }
 
 // TrafficBucket 描述按进程、域名或策略聚合后的流量统计桶。

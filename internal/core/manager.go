@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -557,6 +558,10 @@ func prepareCoreOptions(ctx context.Context, configJSON []byte) (option.Options,
 	}
 
 	tunEnabled := hasTUNInbound(opts.Inbounds)
+	if tunEnabled && runtime.GOOS == "linux" && isLinuxIPv6Disabled(os.ReadFile) {
+		// Linux 内核级禁用 IPv6 时 sing-tun 调用 netlink.AddrAdd 添加 IPv6 地址会失败，启动前按系统能力移除。
+		stripTUNIPv6Addresses(&opts)
+	}
 	ensureClashAPI(&opts)
 	if err := resolveCacheFilePath(&opts); err != nil {
 		return option.Options{}, false, fmt.Errorf("prepare cache file: %w", err)
@@ -662,6 +667,49 @@ func hasTUNInbound(inbounds []option.Inbound) bool {
 		}
 	}
 	return false
+}
+
+// isLinuxIPv6Disabled 读取内核 sysctl 判断宿主机是否显式禁用 IPv6，避免在纯 IPv4 内核上向 tun 注入 IPv6 地址失败。
+func isLinuxIPv6Disabled(readFile func(string) ([]byte, error)) bool {
+	for _, path := range []string{
+		"/proc/sys/net/ipv6/conf/all/disable_ipv6",
+		"/proc/sys/net/ipv6/conf/default/disable_ipv6",
+	} {
+		data, err := readFile(path)
+		if err != nil {
+			continue
+		}
+		if strings.TrimSpace(string(data)) == "1" {
+			return true
+		}
+	}
+	return false
+}
+
+func stripTUNIPv6Addresses(opts *option.Options) {
+	if opts == nil {
+		return
+	}
+	for i := range opts.Inbounds {
+		if opts.Inbounds[i].Type != C.TypeTun {
+			continue
+		}
+		tunOpts, ok := opts.Inbounds[i].Options.(*option.TunInboundOptions)
+		if !ok || tunOpts == nil {
+			continue
+		}
+		if len(tunOpts.Address) > 0 {
+			kept := make([]netip.Prefix, 0, len(tunOpts.Address))
+			for _, pfx := range tunOpts.Address {
+				if pfx.Addr().Is4() {
+					kept = append(kept, pfx)
+				}
+			}
+			tunOpts.Address = kept
+		}
+		//nolint:staticcheck
+		tunOpts.Inet6Address = nil
+	}
 }
 
 func ensureClashAPI(opts *option.Options) {

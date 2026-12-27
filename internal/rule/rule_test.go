@@ -458,6 +458,37 @@ func TestBuildRoutePriorityAndPlatforms(t *testing.T) {
 			t.Fatalf("expected internal domain suffix direct rule")
 		}
 	})
+
+	t.Run("resolve strategy follows BuildOptions.ResolveStrategy", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name string
+			in   string
+			want string
+		}{
+			{name: "empty defaults to ipv4_only", in: "", want: "ipv4_only"},
+			{name: "prefer_ipv4 propagated", in: "prefer_ipv4", want: "prefer_ipv4"},
+			{name: "prefer_ipv6 propagated", in: " PREFER_IPV6 ", want: "prefer_ipv6"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				route := BuildRoute(BuildOptions{
+					Platform:        "linux",
+					TUNEnabled:      true,
+					ResolveStrategy: tc.in,
+					Config:          DefaultConfig(),
+				})
+				rules := route["rules"].([]map[string]any)
+				if idx := findRuleIndex(rules, func(r map[string]any) bool {
+					return r["inbound"] == "tun-in" && r["action"] == "resolve" && r["strategy"] == tc.want
+				}); idx == -1 {
+					t.Fatalf("expected tun-in resolve rule with strategy %q, got %#v", tc.want, rules)
+				}
+			})
+		}
+	})
 }
 
 func findRuleIndex(rules []map[string]any, match func(map[string]any) bool) int {

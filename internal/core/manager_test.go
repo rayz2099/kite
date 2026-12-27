@@ -706,3 +706,88 @@ func TestManagerSetModeFromNonRuleDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestLinuxIPv6Guard(t *testing.T) {
+	t.Parallel()
+
+	t.Run("isLinuxIPv6Disabled", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name  string
+			files map[string]string
+			want  bool
+		}{
+			{
+				name:  "all disabled",
+				files: map[string]string{"/proc/sys/net/ipv6/conf/all/disable_ipv6": "1\n"},
+				want:  true,
+			},
+			{
+				name:  "default disabled",
+				files: map[string]string{"/proc/sys/net/ipv6/conf/default/disable_ipv6": "1"},
+				want:  true,
+			},
+			{
+				name: "enabled",
+				files: map[string]string{
+					"/proc/sys/net/ipv6/conf/all/disable_ipv6":     "0\n",
+					"/proc/sys/net/ipv6/conf/default/disable_ipv6": "0\n",
+				},
+				want: false,
+			},
+			{
+				name:  "missing sysctl files",
+				files: map[string]string{},
+				want:  false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				got := isLinuxIPv6Disabled(func(path string) ([]byte, error) {
+					val, ok := tc.files[path]
+					if !ok {
+						return nil, os.ErrNotExist
+					}
+					return []byte(val), nil
+				})
+				if got != tc.want {
+					t.Fatalf("isLinuxIPv6Disabled() = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("stripTUNIPv6Addresses keeps IPv4 only on tun inbound", func(t *testing.T) {
+		t.Parallel()
+
+		v4 := mustPrefix(t, "198.18.0.1/30")
+		v6 := mustPrefix(t, "fdfe:dcba:9876::1/126")
+		opts := &option.Options{
+			Inbounds: []option.Inbound{
+				{
+					Type: "mixed",
+					Tag:  "mixed-in",
+				},
+				{
+					Type: "tun",
+					Tag:  "tun-in",
+					Options: &option.TunInboundOptions{
+						Address:      []netip.Prefix{v4, v6},
+						Inet6Address: []netip.Prefix{v6},
+					},
+				},
+			},
+		}
+		stripTUNIPv6Addresses(opts)
+
+		tunOpts := opts.Inbounds[1].Options.(*option.TunInboundOptions)
+		if !slices.Equal(tunOpts.Address, []netip.Prefix{v4}) {
+			t.Fatalf("tun Address = %v, want [%v]", tunOpts.Address, v4)
+		}
+		if len(tunOpts.Inet6Address) != 0 {
+			t.Fatalf("tun Inet6Address = %v, want empty", tunOpts.Inet6Address)
+		}
+	})
+}

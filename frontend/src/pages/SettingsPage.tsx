@@ -416,6 +416,19 @@ export function SettingsPage({
 
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <div className="flex items-center gap-2.5 text-[13px] font-medium">
+              <Zap className="h-4 w-4 text-[var(--text-secondary)]" />
+              <span>{t("settings.preferIpv6")}</span>
+            </div>
+            <GlassSwitch
+              checked={settings.preferIpv6}
+              disabled={isSettingsBusy}
+              label={t("settings.preferIpv6")}
+              onChange={(next) => void onUpdateSettings({ preferIpv6: next })}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-[13px] font-medium">
               <Hash className="h-4 w-4 text-[var(--text-secondary)]" />
               <span>{t("settings.mixedPort")}</span>
             </div>
