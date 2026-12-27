@@ -669,21 +669,14 @@ func hasTUNInbound(inbounds []option.Inbound) bool {
 	return false
 }
 
-// isLinuxIPv6Disabled 读取内核 sysctl 判断宿主机是否显式禁用 IPv6，避免在纯 IPv4 内核上向 tun 注入 IPv6 地址失败。
+// isLinuxIPv6Disabled 仅检查全局 all.disable_ipv6：default.disable_ipv6=1（如 Nomad/Docker 配置）
+// 不会禁用物理网卡 IPv6，此时应由 TUN 创建阶段仅对自身网卡开启 IPv6，避免误剥离导致泄漏。
 func isLinuxIPv6Disabled(readFile func(string) ([]byte, error)) bool {
-	for _, path := range []string{
-		"/proc/sys/net/ipv6/conf/all/disable_ipv6",
-		"/proc/sys/net/ipv6/conf/default/disable_ipv6",
-	} {
-		data, err := readFile(path)
-		if err != nil {
-			continue
-		}
-		if strings.TrimSpace(string(data)) == "1" {
-			return true
-		}
+	data, err := readFile("/proc/sys/net/ipv6/conf/all/disable_ipv6")
+	if err != nil {
+		return false
 	}
-	return false
+	return strings.TrimSpace(string(data)) == "1"
 }
 
 func stripTUNIPv6Addresses(opts *option.Options) {

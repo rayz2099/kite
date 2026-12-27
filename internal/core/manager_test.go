@@ -724,9 +724,12 @@ func TestLinuxIPv6Guard(t *testing.T) {
 				want:  true,
 			},
 			{
-				name:  "default disabled",
-				files: map[string]string{"/proc/sys/net/ipv6/conf/default/disable_ipv6": "1"},
-				want:  true,
+				name: "default disabled but all enabled keeps IPv6",
+				files: map[string]string{
+					"/proc/sys/net/ipv6/conf/all/disable_ipv6":     "0\n",
+					"/proc/sys/net/ipv6/conf/default/disable_ipv6": "1\n",
+				},
+				want: false,
 			},
 			{
 				name: "enabled",
