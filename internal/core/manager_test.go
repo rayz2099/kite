@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 )
 
@@ -791,6 +792,216 @@ func TestLinuxIPv6Guard(t *testing.T) {
 		}
 		if len(tunOpts.Inet6Address) != 0 {
 			t.Fatalf("tun Inet6Address = %v, want empty", tunOpts.Inet6Address)
+		}
+	})
+}
+
+func TestHostGlobalIPv6Adaptation(t *testing.T) {
+	t.Parallel()
+
+	activeFlags := net.FlagUp | net.FlagRunning
+	loopbackFlags := net.FlagUp | net.FlagRunning | net.FlagLoopback
+	downFlags := net.Flags(0)
+
+	t.Run("hasHostGlobalIPv6", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name   string
+			ifaces []NetInterface
+			want   bool
+		}{
+			{
+				name: "ipv4 only with link-local ipv6",
+				ifaces: []NetInterface{
+					{
+						Name:  "en0",
+						Flags: activeFlags,
+						Addrs: []netip.Prefix{
+							mustPrefix(t, "192.168.160.30/24"),
+							mustPrefix(t, "fe80::856:60ab:e6c9:6465/64"),
+						},
+					},
+				},
+				want: false,
+			},
+			{
+				name: "tailscale ULA and kite TUN ULA are excluded",
+				ifaces: []NetInterface{
+					{
+						Name:  "utun4",
+						Flags: activeFlags,
+						Addrs: []netip.Prefix{
+							mustPrefix(t, "100.64.10.2/32"),
+							mustPrefix(t, "fd7a:115c:a1e0::1234/128"),
+						},
+					},
+					{
+						Name:  "utun11",
+						Flags: activeFlags,
+						Addrs: []netip.Prefix{
+							mustPrefix(t, "198.18.0.1/30"),
+							mustPrefix(t, "fdfe:dcba:9876::1/126"),
+						},
+					},
+				},
+				want: false,
+			},
+			{
+				name: "loopback and down global ipv6 are excluded",
+				ifaces: []NetInterface{
+					{
+						Name:  "lo0",
+						Flags: loopbackFlags,
+						Addrs: []netip.Prefix{
+							mustPrefix(t, "::1/128"),
+							mustPrefix(t, "2409:8a1e:9311:ba41::1/64"),
+						},
+					},
+					{
+						Name:  "en1",
+						Flags: downFlags,
+						Addrs: []netip.Prefix{
+							mustPrefix(t, "2409:8a1e:9311:ba41::2/64"),
+						},
+					},
+				},
+				want: false,
+			},
+			{
+				name: "active physical global ipv6 returns true",
+				ifaces: []NetInterface{
+					{
+						Name:  "en0",
+						Flags: activeFlags,
+						Addrs: []netip.Prefix{
+							mustPrefix(t, "192.168.160.30/24"),
+							mustPrefix(t, "2409:8a1e:9311:ba41::446/64"),
+						},
+					},
+				},
+				want: true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				got := hasHostGlobalIPv6(tc.ifaces)
+				if got != tc.want {
+					t.Fatalf("hasHostGlobalIPv6() = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	})
+
+	const dualStackConfigJSON = `{
+  "log": {"disabled": true},
+  "dns": {
+    "servers": [
+      {"type": "local", "tag": "direct-dns"}
+    ]
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": ["198.18.0.1/30", "fdfe:dcba:9876::1/126"],
+      "auto_route": false
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct-out",
+      "domain_resolver": {"server": "direct-dns", "strategy": "prefer_ipv6"}
+    },
+    {
+      "type": "http",
+      "tag": "proxy-node",
+      "server": "127.0.0.1",
+      "server_port": 8080,
+      "domain_resolver": {"server": "direct-dns", "strategy": "prefer_ipv6"}
+    }
+  ]
+}`
+
+	t.Run("prepareCoreOptions strips TUN IPv6 and downgrades direct on ipv4-only host", func(t *testing.T) {
+		t.Parallel()
+
+		probe := &stubInterfaceProbe{
+			ifaces: []NetInterface{
+				{
+					Name:  "en0",
+					Flags: activeFlags,
+					Addrs: []netip.Prefix{
+						mustPrefix(t, "192.168.160.30/24"),
+						mustPrefix(t, "fe80::856:60ab:e6c9:6465/64"),
+					},
+				},
+			},
+		}
+
+		opts, tunEnabled, hostIPv6, hasTUNIPv6, err := prepareCoreOptions(t.Context(), []byte(dualStackConfigJSON), probe, nil)
+		if err != nil {
+			t.Fatalf("prepareCoreOptions(): %v", err)
+		}
+		if !tunEnabled || !hasTUNIPv6 || hostIPv6 {
+			t.Fatalf("flags = (tun=%v, hasTUNIPv6=%v, hostIPv6=%v), want (true, true, false)", tunEnabled, hasTUNIPv6, hostIPv6)
+		}
+
+		tunOpts := opts.Inbounds[0].Options.(*option.TunInboundOptions)
+		wantV4 := mustPrefix(t, "198.18.0.1/30")
+		if !slices.Equal(tunOpts.Address, []netip.Prefix{wantV4}) {
+			t.Fatalf("tun Address = %v, want [%v]", tunOpts.Address, wantV4)
+		}
+
+		directOpts := opts.Outbounds[0].Options.(*option.DirectOutboundOptions)
+		if directOpts.DomainResolver.Strategy != option.DomainStrategy(C.DomainStrategyIPv4Only) {
+			t.Fatalf("direct-out strategy = %v, want ipv4_only", directOpts.DomainResolver.Strategy)
+		}
+
+		proxyOpts := opts.Outbounds[1].Options.(*option.HTTPOutboundOptions)
+		if proxyOpts.DomainResolver.Strategy != option.DomainStrategy(C.DomainStrategyPreferIPv6) {
+			t.Fatalf("proxy-node strategy = %v, want prefer_ipv6", proxyOpts.DomainResolver.Strategy)
+		}
+	})
+
+	t.Run("prepareCoreOptions keeps TUN IPv6 and direct strategy on dual-stack host", func(t *testing.T) {
+		t.Parallel()
+
+		probe := &stubInterfaceProbe{
+			ifaces: []NetInterface{
+				{
+					Name:  "en0",
+					Flags: activeFlags,
+					Addrs: []netip.Prefix{
+						mustPrefix(t, "192.168.160.30/24"),
+						mustPrefix(t, "2409:8a1e:9311:ba41::446/64"),
+					},
+				},
+			},
+		}
+
+		opts, tunEnabled, hostIPv6, hasTUNIPv6, err := prepareCoreOptions(t.Context(), []byte(dualStackConfigJSON), probe, nil)
+		if err != nil {
+			t.Fatalf("prepareCoreOptions(): %v", err)
+		}
+		if !tunEnabled || !hasTUNIPv6 || !hostIPv6 {
+			t.Fatalf("flags = (tun=%v, hasTUNIPv6=%v, hostIPv6=%v), want (true, true, true)", tunEnabled, hasTUNIPv6, hostIPv6)
+		}
+
+		tunOpts := opts.Inbounds[0].Options.(*option.TunInboundOptions)
+		wantAddrs := []netip.Prefix{
+			mustPrefix(t, "198.18.0.1/30"),
+			mustPrefix(t, "fdfe:dcba:9876::1/126"),
+		}
+		if !slices.Equal(tunOpts.Address, wantAddrs) {
+			t.Fatalf("tun Address = %v, want %v", tunOpts.Address, wantAddrs)
+		}
+
+		directOpts := opts.Outbounds[0].Options.(*option.DirectOutboundOptions)
+		if directOpts.DomainResolver.Strategy != option.DomainStrategy(C.DomainStrategyPreferIPv6) {
+			t.Fatalf("direct-out strategy = %v, want prefer_ipv6", directOpts.DomainResolver.Strategy)
 		}
 	})
 }

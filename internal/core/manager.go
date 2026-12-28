@@ -49,6 +49,8 @@ type Manager struct {
 	cancel         context.CancelFunc
 	history        adapter.URLTestHistoryStorage
 	tunEnabled     bool
+	hostHasIPv6    bool
+	watchTUNIPv6   bool
 	activeProfile  string
 	startedAt      time.Time
 	lastError      string
@@ -353,7 +355,7 @@ func (m *Manager) startLocked(ctx context.Context, profileID string, configJSON 
 		return fmt.Errorf("resolve interfaces: %w", err)
 	}
 
-	opts, tunEnabled, err := prepareCoreOptions(ctx, resolved)
+	opts, tunEnabled, hostIPv6, hasTUNIPv6, err := prepareCoreOptions(ctx, resolved, m.probe, m.logger)
 	if err != nil {
 		m.lastError = err.Error()
 		return err
@@ -365,10 +367,12 @@ func (m *Manager) startLocked(ctx context.Context, profileID string, configJSON 
 
 	m.rawConfig = slices.Clone(configJSON)
 	m.ifaceBindings = maps.Clone(bindings)
-	if hasDynamic {
+	m.hostHasIPv6 = hostIPv6
+	m.watchTUNIPv6 = tunEnabled && hasTUNIPv6
+	if hasDynamic || m.watchTUNIPv6 {
 		m.startWatcherLocked(profileID, m.rawConfig)
 	}
-	m.logger.Info("core started", "profile", profileID, "tun", tunEnabled, "dynamic_ifaces", hasDynamic)
+	m.logger.Info("core started", "profile", profileID, "tun", tunEnabled, "host_ipv6", hostIPv6, "dynamic_ifaces", hasDynamic)
 	return nil
 }
 
@@ -416,6 +420,8 @@ func (m *Manager) startPreparedLocked(profileID string, opts option.Options, tun
 func (m *Manager) stopLocked() error {
 	m.rawConfig = nil
 	m.ifaceBindings = nil
+	m.hostHasIPv6 = false
+	m.watchTUNIPv6 = false
 	err := m.stopInstanceLocked()
 	if err != nil {
 		return err
@@ -509,18 +515,26 @@ func (m *Manager) checkAndReloadInterfaces(ctx context.Context, profileID string
 		return
 	}
 
+	newHostIPv6, ipv6Err := probeHostGlobalIPv6(probe)
+	if ipv6Err != nil {
+		m.logger.Warn("host ipv6 probe failed", "err", ipv6Err)
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if ctx.Err() != nil || m.instance == nil {
 		return
 	}
-	if maps.Equal(m.ifaceBindings, newBindings) {
+	bindingsChanged := !maps.Equal(m.ifaceBindings, newBindings)
+	ipv6Changed := m.watchTUNIPv6 && ipv6Err == nil && m.hostHasIPv6 != newHostIPv6
+	if !bindingsChanged && !ipv6Changed {
 		return
 	}
 
 	oldBindings := maps.Clone(m.ifaceBindings)
-	opts, tunEnabled, prepErr := prepareCoreOptions(ctx, resolved)
+	oldHostIPv6 := m.hostHasIPv6
+	opts, tunEnabled, hostIPv6, _, prepErr := prepareCoreOptions(ctx, resolved, probe, m.logger)
 	if prepErr != nil {
 		m.lastError = prepErr.Error()
 		m.logger.Error("prepare auto-reload config failed", "err", prepErr)
@@ -528,10 +542,12 @@ func (m *Manager) checkAndReloadInterfaces(ctx context.Context, profileID string
 	}
 
 	m.logger.Info(
-		"dynamic interface bindings changed, auto-reloading core",
+		"network state changed, auto-reloading core",
 		"profile", profileID,
-		"old", oldBindings,
-		"new", newBindings,
+		"old_bindings", oldBindings,
+		"new_bindings", newBindings,
+		"old_host_ipv6", oldHostIPv6,
+		"new_host_ipv6", hostIPv6,
 	)
 
 	if stopErr := m.stopInstanceLocked(); stopErr != nil {
@@ -543,6 +559,7 @@ func (m *Manager) checkAndReloadInterfaces(ctx context.Context, profileID string
 		return
 	}
 	m.ifaceBindings = maps.Clone(newBindings)
+	m.hostHasIPv6 = hostIPv6
 }
 
 func (m *Manager) currentProbe() InterfaceProbe {
@@ -551,22 +568,38 @@ func (m *Manager) currentProbe() InterfaceProbe {
 	return m.probe
 }
 
-func prepareCoreOptions(ctx context.Context, configJSON []byte) (option.Options, bool, error) {
-	opts, err := parseOptions(ctx, configJSON)
+func prepareCoreOptions(
+	ctx context.Context,
+	configJSON []byte,
+	probe InterfaceProbe,
+	logger *slog.Logger,
+) (opts option.Options, tunEnabled bool, hostIPv6 bool, hasTUNIPv6 bool, err error) {
+	opts, err = parseOptions(ctx, configJSON)
 	if err != nil {
-		return option.Options{}, false, fmt.Errorf("parse config: %w", err)
+		return option.Options{}, false, false, false, fmt.Errorf("parse config: %w", err)
 	}
 
-	tunEnabled := hasTUNInbound(opts.Inbounds)
-	if tunEnabled && runtime.GOOS == "linux" && isLinuxIPv6Disabled(os.ReadFile) {
-		// Linux 内核级禁用 IPv6 时 sing-tun 调用 netlink.AddrAdd 添加 IPv6 地址会失败，启动前按系统能力移除。
-		stripTUNIPv6Addresses(&opts)
+	tunEnabled = hasTUNInbound(opts.Inbounds)
+	hasTUNIPv6 = hasTUNIPv6Address(opts.Inbounds)
+	hostIPv6, probeErr := probeHostGlobalIPv6(probe)
+	if probeErr != nil {
+		if logger != nil {
+			logger.Warn("probe host ipv6 failed, treating as ipv4-only", "err", probeErr)
+		}
+		hostIPv6 = false
+	}
+	if !hostIPv6 {
+		// 宿主机无公网 IPv6 出口时移除 TUN 的 IPv6 前缀，防止客户端看到假双栈地址后直连 IPv6 被 TUN 本地 SYN-ACK 截胡导致黑洞。
+		if tunEnabled {
+			stripTUNIPv6Addresses(&opts)
+		}
+		downgradeDirectIPv6Strategy(&opts)
 	}
 	ensureClashAPI(&opts)
 	if err := resolveCacheFilePath(&opts); err != nil {
-		return option.Options{}, false, fmt.Errorf("prepare cache file: %w", err)
+		return option.Options{}, false, false, false, fmt.Errorf("prepare cache file: %w", err)
 	}
-	return opts, tunEnabled, nil
+	return opts, tunEnabled, hostIPv6, hasTUNIPv6, nil
 }
 
 func (m *Manager) historyStorageLocked() adapter.URLTestHistoryStorage {
@@ -677,6 +710,46 @@ func isLinuxIPv6Disabled(readFile func(string) ([]byte, error)) bool {
 		return false
 	}
 	return strings.TrimSpace(string(data)) == "1"
+}
+
+func hasTUNIPv6Address(inbounds []option.Inbound) bool {
+	for _, in := range inbounds {
+		if in.Type != C.TypeTun {
+			continue
+		}
+		tunOpts, ok := in.Options.(*option.TunInboundOptions)
+		if !ok || tunOpts == nil {
+			continue
+		}
+		for _, pfx := range tunOpts.Address {
+			if pfx.Addr().Is6() {
+				return true
+			}
+		}
+		//nolint:staticcheck
+		if len(tunOpts.Inet6Address) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// downgradeDirectIPv6Strategy 在宿主机无公网 IPv6 出口时，将 direct 出站域名解析策略降级为 ipv4_only，
+// 避免用户开启 Prefer IPv6（走代理节点访问海外 IPv6）时把国内直连域名拖进 IPv6 黑洞。
+func downgradeDirectIPv6Strategy(opts *option.Options) {
+	if opts == nil {
+		return
+	}
+	for i := range opts.Outbounds {
+		if opts.Outbounds[i].Type != C.TypeDirect {
+			continue
+		}
+		directOpts, ok := opts.Outbounds[i].Options.(*option.DirectOutboundOptions)
+		if !ok || directOpts == nil || directOpts.DomainResolver == nil {
+			continue
+		}
+		directOpts.DomainResolver.Strategy = option.DomainStrategy(C.DomainStrategyIPv4Only)
+	}
 }
 
 func stripTUNIPv6Addresses(opts *option.Options) {

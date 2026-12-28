@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -341,6 +343,39 @@ func hasCIDRAddr(iface NetInterface, target netip.Prefix) bool {
 		}
 	}
 	return false
+}
+
+// hasHostGlobalIPv6 判断宿主机物理/非 Kite TUN 网卡是否存在公网全局单播 IPv6 地址。
+// 排除 ULA（fc00::/7，含 Tailscale fd7a:... 与 Kite TUN fdfe:...）与链路本地（fe80::/10），
+// 避免纯 IPv4 网络下误将虚拟网卡地址当作公网 IPv6 出口。
+func hasHostGlobalIPv6(ifaces []NetInterface) bool {
+	for _, iface := range ifaces {
+		if !isInterfaceActive(iface) || iface.Flags&net.FlagLoopback != 0 || hasKiteTUNAddr(iface) {
+			continue
+		}
+		for _, p := range iface.Addrs {
+			ip := p.Addr().Unmap()
+			if ip.Is6() && !ip.Is4In6() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// probeHostGlobalIPv6 探测宿主机当前是否具备公网 IPv6 出口；Linux 若全局禁用 IPv6 直接返回 false。
+func probeHostGlobalIPv6(probe InterfaceProbe) (bool, error) {
+	if probe == nil {
+		probe = osInterfaceProbe{}
+	}
+	if runtime.GOOS == "linux" && isLinuxIPv6Disabled(os.ReadFile) {
+		return false, nil
+	}
+	ifaces, err := probe.NetInterfaces()
+	if err != nil {
+		return false, fmt.Errorf("probe host ipv6: %w", err)
+	}
+	return hasHostGlobalIPv6(ifaces), nil
 }
 
 func parseSocketName(entry string) string {
