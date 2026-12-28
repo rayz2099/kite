@@ -348,3 +348,132 @@ func TestCaptureBufferMergesWebSocketLifecycleAndDiagnostics(t *testing.T) {
 		t.Fatalf("unexpected ws counters: %+v", item)
 	}
 }
+
+func TestGroupsPrefixCompileAndEffectiveScopes(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	cfg, err := store.Load()
+	if err != nil || !cfg.ShouldSkipMediaBody() {
+		t.Fatalf("default ShouldSkipMediaBody = %v, err = %v", cfg.ShouldSkipMediaBody(), err)
+	}
+	if _, err := store.SetSkipMediaBody(false); err != nil {
+		t.Fatalf("SetSkipMediaBody: %v", err)
+	}
+	cfg, err = store.Load()
+	if err != nil || cfg.ShouldSkipMediaBody() {
+		t.Fatalf("expected SkipMediaBody=false, got %v (err=%v)", cfg.ShouldSkipMediaBody(), err)
+	}
+
+	cfg, err = store.AddGroup(Group{
+		ID:      "dt-dev",
+		Name:    "堆糖联调",
+		Enabled: true,
+		Domains: []string{"api.duitang.com"},
+	})
+	if err != nil || len(cfg.Groups) != 1 {
+		t.Fatalf("AddGroup: (%+v, %v)", cfg, err)
+	}
+
+	cfg, err = store.AddRewrite(RewriteRule{
+		ID:        "dt-static",
+		Name:      "静态资源走 wale",
+		GroupID:   "dt-dev",
+		MatchMode: "prefix",
+		Enabled:   true,
+		Type:      "forward",
+		URLRegex:  "https://m.duitang.com/static/",
+		Target:    "http://wale:5173/",
+		RequestSet: map[string]string{
+			"X-Env": "t123",
+		},
+	})
+	if err != nil {
+		t.Fatalf("AddRewrite(forward): %v", err)
+	}
+
+	if host := ExtractLiteralHost("prefix", "https://m.duitang.com/static/"); host != "m.duitang.com" {
+		t.Fatalf("ExtractLiteralHost(prefix) = %q", host)
+	}
+	if host := ExtractLiteralHost("regex", `^https://api\.duitang\.com/v1/.*$`); host != "api.duitang.com" {
+		t.Fatalf("ExtractLiteralHost(regex) = %q", host)
+	}
+
+	compiled, err := CompileRewrite(cfg.Rewrites[0])
+	if err != nil {
+		t.Fatalf("CompileRewrite: %v", err)
+	}
+	if compiled.URLRegex != `^https://m\.duitang\.com/static/(.*)$` || compiled.Target != "http://wale:5173/$1" {
+		t.Fatalf("unexpected compiled rewrite: %+v", compiled)
+	}
+
+	_, derived, all := EffectiveScopes(cfg)
+	if len(derived) != 1 || len(all) != 1 {
+		t.Fatalf("expected 1 derived scope, got derived=%+v all=%+v", derived, all)
+	}
+	if len(derived[0].Domain) != 2 || derived[0].Domain[0] != "api.duitang.com" || derived[0].Domain[1] != "m.duitang.com" {
+		t.Fatalf("unexpected derived domains: %+v", derived[0].Domain)
+	}
+	if len(EffectiveRewrites(cfg)) != 1 {
+		t.Fatalf("expected 1 effective rewrite")
+	}
+
+	cfg, grp, err := store.ToggleGroup("dt-dev", false)
+	if err != nil || grp.Enabled {
+		t.Fatalf("ToggleGroup(false): (%+v, %v)", grp, err)
+	}
+	_, derivedOff, _ := EffectiveScopes(cfg)
+	if len(derivedOff) != 0 || len(EffectiveRewrites(cfg)) != 0 {
+		t.Fatalf("disabled group should yield empty effective state: scopes=%+v rewrites=%+v", derivedOff, EffectiveRewrites(cfg))
+	}
+
+	cfg, err = store.RemoveGroup("dt-dev")
+	if err != nil || len(cfg.Groups) != 0 || cfg.Rewrites[0].GroupID != "" || cfg.Rewrites[0].Enabled {
+		t.Fatalf("RemoveGroup on disabled group should ungroup AND disable child rules: %+v err=%v", cfg, err)
+	}
+
+	// 存量未分组规则不得自动推导 Scope，避免破坏手工 ClientIP Scope 约束。
+	_, derivedUngrouped, _ := EffectiveScopes(Config{
+		Scopes:   []Scope{{ID: "manual", Domain: []string{"api.duitang.com"}, ClientIP: []string{"192.168.1.20"}}},
+		Rewrites: []RewriteRule{{ID: "legacy", Enabled: true, Type: "header", URLRegex: `^https://api\.duitang\.com/`}},
+	})
+	if len(derivedUngrouped) != 0 {
+		t.Fatalf("ungrouped rewrite must not derive scopes: %+v", derivedUngrouped)
+	}
+
+	// ExtractLiteralHost 不得从带正则元字符的 host 截断推导伪域名。
+	if badHost := ExtractLiteralHost("regex", `^https://api(foo|bar)\.example\.com/`); badHost != "" {
+		t.Fatalf("expected empty literal host for regex alternation, got %q", badHost)
+	}
+
+	// Prefix 无路径时增加 authority 边界，防止误匹配 api.example.com.evil。
+	boundary, err := CompileRewrite(RewriteRule{
+		ID:        "b1",
+		MatchMode: "prefix",
+		Type:      "forward",
+		URLRegex:  "https://api.example.com",
+		Target:    "http://wale:8080",
+	})
+	if err != nil || boundary.URLRegex != `^https://api\.example\.com(/.*|\?.*|$)` {
+		t.Fatalf("unexpected boundary compile: (%+v, %v)", boundary, err)
+	}
+
+	// 校验非法 matchMode、保留 group id / scope prefix 与未知 groupId 引用。
+	if err := ValidateRewriteRule(RewriteRule{ID: "bad-mm", MatchMode: "prefx", Type: "redirect", URLRegex: "https://a.com/", Target: "https://b.com/"}); err == nil {
+		t.Fatalf("expected error for invalid matchMode")
+	}
+	if err := ValidateGroup(Group{ID: "default", Name: "bad"}); err == nil {
+		t.Fatalf("expected error for reserved group id default")
+	}
+	if err := (Config{Scopes: []Scope{{ID: "group:dev", Domain: []string{"a.com"}}}}).Validate(); err == nil {
+		t.Fatalf("expected error for reserved scope id prefix group:")
+	}
+	if err := (Config{Rewrites: []RewriteRule{{ID: "orphan", GroupID: "missing", Type: "reject", URLRegex: `^https://a\.com/`}}}).Validate(); err == nil {
+		t.Fatalf("expected error for unknown groupId reference")
+	}
+}

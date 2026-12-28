@@ -217,4 +217,5 @@ type Handler interface {
 	MITMExportEntries(ctx context.Context, filter mitm.CaptureFilter) ([]mitm.Entry, error)
 	UpsertMITMRewrite(ctx context.Context, rule mitm.RewriteRule) error
 	RemoveMITMRewrite(ctx context.Context, req MITMRemoveRewriteRequest) error
+	SyncMITMState(ctx context.Context, req MITMSyncStateRequest) error
 }

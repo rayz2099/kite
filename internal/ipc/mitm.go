@@ -26,7 +26,17 @@ const (
 	PathMITMExport = "/v1/mitm/captures/export"
 	// PathMITMRewrites 为热增改删 HTTP 重写规则的端点。
 	PathMITMRewrites = "/v1/mitm/rewrites"
+	// PathMITMState 为原子同步生效 Scopes、编译后 Rewrites 与媒体 Body 跳过策略的端点。
+	PathMITMState = "/v1/mitm/state"
 )
+
+// MITMSyncStateRequest 携带需要整体替换到运行中 MITM 引擎的生效状态。
+type MITMSyncStateRequest struct {
+	Scopes          []mitm.Scope       `json:"scopes"`
+	Rewrites        []mitm.RewriteRule `json:"rewrites"`
+	SkipMediaBody   bool               `json:"skip_media_body"`
+	ScopeRestricted bool               `json:"scope_restricted"`
+}
 
 // MITMStatusResponse 描述运行中 Core MITM 引擎的当前状态与缓冲计数。
 type MITMStatusResponse struct {
@@ -113,6 +123,14 @@ func (c *Client) RemoveMITMRewrite(ctx context.Context, req MITMRemoveRewriteReq
 	return nil
 }
 
+// SyncMITMState 请求 Helper 原子同步运行中 Core 的 MITM 生效范围、重写规则与媒体 Body 跳过策略。
+func (c *Client) SyncMITMState(ctx context.Context, req MITMSyncStateRequest) error {
+	if err := c.doJSON(ctx, http.MethodPut, PathMITMState, req, nil); err != nil {
+		return fmt.Errorf("ipc sync mitm state: %w", err)
+	}
+	return nil
+}
+
 // MITMCaptures 按进程、客户端 IP、域名与关键词筛选查询内存抓包摘要列表。
 func (c *Client) MITMCaptures(ctx context.Context, filter mitm.CaptureFilter) (mitm.CaptureListResult, error) {
 	var resp mitm.CaptureListResult
@@ -160,6 +178,7 @@ func (s *Server) registerMITMRoutes() {
 	s.mux.HandleFunc("POST "+PathMITMExport, s.handleMITMExportEntries)
 	s.mux.HandleFunc("POST "+PathMITMRewrites, s.handleUpsertMITMRewrite)
 	s.mux.HandleFunc("DELETE "+PathMITMRewrites, s.handleRemoveMITMRewrite)
+	s.mux.HandleFunc("PUT "+PathMITMState, s.handleSyncMITMState)
 }
 
 func (s *Server) handleMITMStatus(w http.ResponseWriter, r *http.Request) {
@@ -329,6 +348,20 @@ func (s *Server) handleRemoveMITMRewrite(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err := s.handler.RemoveMITMRewrite(ctx, req); err != nil {
+		s.writeError(ctx, w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSyncMITMState(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req MITMSyncStateRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		s.writeError(ctx, w, err)
+		return
+	}
+	if err := s.handler.SyncMITMState(ctx, req); err != nil {
 		s.writeError(ctx, w, err)
 		return
 	}

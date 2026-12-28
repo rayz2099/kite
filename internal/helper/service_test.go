@@ -265,6 +265,12 @@ func (f *fakeCoreController) RemoveMITMRewrite(_ context.Context, _ string) erro
 	return f.err
 }
 
+func (f *fakeCoreController) SyncMITMState(_ context.Context, _ []mitm.Scope, _ []mitm.RewriteRule, _ bool, _ bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.err
+}
+
 func tempHelperSocket(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "kite-helper-*")

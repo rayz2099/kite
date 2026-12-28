@@ -89,6 +89,7 @@ type KiteService struct {
 	mitmStore        *mitm.Store
 	mitmCA           *mitm.CAManager
 	mitmOnboarding   *mitm.OnboardingServer
+	mitmMu           sync.Mutex
 	agentStore       *agent.Store
 	agentHTTP        *agent.HTTPServer
 	agentHTTPMu      sync.Mutex

@@ -83,6 +83,8 @@ type MITMSynthConfig struct {
 	KeyPath         string             `json:"key_path"`
 	Enabled         bool               `json:"enabled"`
 	MaxBodyBytes    int                `json:"max_body_bytes,omitempty"`
+	SkipMediaBody   bool               `json:"skip_media_body"`
+	ScopeRestricted bool               `json:"scope_restricted"`
 	Scopes          []mitm.Scope       `json:"scopes,omitempty"`
 	Rewrites        []mitm.RewriteRule `json:"rewrites,omitempty"`
 }
@@ -953,6 +955,9 @@ func applyMITMConfig(doc map[string]any, cfg *MITMSynthConfig) {
 		if rw.Target != "" {
 			f["target"] = rw.Target
 		}
+		if rw.InsecureSkipVerify {
+			f["insecure_skip_verify"] = true
+		}
 		if rw.MockBody != "" {
 			f["mock_body"] = rw.MockBody
 		}
@@ -984,6 +989,8 @@ func applyMITMConfig(doc map[string]any, cfg *MITMSynthConfig) {
 		"disable_persist":  true,
 		"enabled":          cfg.Enabled,
 		"max_body_bytes":   maxBody,
+		"skip_media_body":  cfg.SkipMediaBody,
+		"scope_restricted": cfg.ScopeRestricted,
 		"scopes":           scopes,
 		"filters":          filters,
 	}

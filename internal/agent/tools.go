@@ -599,14 +599,131 @@ func buildToolCatalog() []toolDef {
 			},
 		},
 		{
+			Name:        "kite_mitm_skip_media_toggle",
+			Description: "Enable or disable skipping body buffering for static media responses (image/*, video/*, audio/*, font/*) to keep browsing fast.",
+			Write:       true,
+			InputSchema: objectSchema(map[string]any{
+				"skip": map[string]any{"type": "boolean"},
+			}, "skip"),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
+				args, err := decodeArgs[struct {
+					Skip bool `json:"skip"`
+				}](raw)
+				if err != nil {
+					return nil, err
+				}
+				return s.backend.SetMITMSkipMediaBody(ctx, args.Skip)
+			},
+		},
+		{
+			Name:        "kite_mitm_group_add",
+			Description: "Create a composable MITM dev group (auto-derives decrypt scopes from enabled child rewrite/forward rules).",
+			Write:       true,
+			InputSchema: groupSchema("id", "name"),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
+				g, err := decodeArgs[mitm.Group](raw)
+				if err != nil {
+					return nil, err
+				}
+				return s.backend.AddMITMGroup(ctx, g)
+			},
+		},
+		{
+			Name:        "kite_mitm_group_update",
+			Description: "Partially update an existing MITM dev group by ID (omitted fields keep their current values).",
+			Write:       true,
+			InputSchema: groupSchema("id"),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
+				patch, err := decodeArgs[struct {
+					ID           string    `json:"id"`
+					Name         *string   `json:"name"`
+					Enabled      *bool     `json:"enabled"`
+					Domains      *[]string `json:"domains"`
+					DomainSuffix *[]string `json:"domainSuffix"`
+				}](raw)
+				if err != nil {
+					return nil, err
+				}
+				cur, err := s.backend.MITMStatus(ctx)
+				if err != nil {
+					return nil, err
+				}
+				var base mitm.Group
+				found := false
+				for _, g := range cur.Groups {
+					if g.ID == strings.TrimSpace(patch.ID) {
+						base = g
+						found = true
+						break
+					}
+				}
+				if !found {
+					return nil, fmt.Errorf("group %q: %w", patch.ID, mitm.ErrGroupNotFound)
+				}
+				if patch.Name != nil {
+					base.Name = *patch.Name
+				}
+				if patch.Enabled != nil {
+					base.Enabled = *patch.Enabled
+				}
+				if patch.Domains != nil {
+					base.Domains = *patch.Domains
+				}
+				if patch.DomainSuffix != nil {
+					base.DomainSuffix = *patch.DomainSuffix
+				}
+				return s.backend.UpdateMITMGroup(ctx, base)
+			},
+		},
+		{
+			Name:        "kite_mitm_group_remove",
+			Description: "Remove a MITM dev group by ID (child rules are ungrouped into default).",
+			Write:       true,
+			Destructive: true,
+			InputSchema: objectSchema(map[string]any{
+				"id": map[string]any{"type": "string"},
+			}, "id"),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
+				args, err := decodeArgs[struct {
+					ID string `json:"id"`
+				}](raw)
+				if err != nil {
+					return nil, err
+				}
+				return s.backend.RemoveMITMGroup(ctx, args.ID)
+			},
+		},
+		{
+			Name:        "kite_mitm_group_toggle",
+			Description: "Enable or disable an entire MITM dev group and its auto-derived decrypt scopes.",
+			Write:       true,
+			InputSchema: objectSchema(map[string]any{
+				"id":      map[string]any{"type": "string"},
+				"enabled": map[string]any{"type": "boolean"},
+			}, "id", "enabled"),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
+				args, err := decodeArgs[struct {
+					ID      string `json:"id"`
+					Enabled bool   `json:"enabled"`
+				}](raw)
+				if err != nil {
+					return nil, err
+				}
+				return s.backend.ToggleMITMGroup(ctx, args.ID, args.Enabled)
+			},
+		},
+		{
 			Name:        "kite_mitm_rewrite_add",
-			Description: "Inject a Surge-style HTTP Rewrite rule (redirect, reject, header, mock, or body regex replace) into running core.",
+			Description: "Inject a Surge-style HTTP Rewrite or transparent forward (Map Remote) rule into running core.",
 			Write:       true,
 			InputSchema: rewriteRuleSchema(),
 			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
 				r, err := decodeArgs[mitm.RewriteRule](raw)
 				if err != nil {
 					return nil, err
+				}
+				if strings.EqualFold(r.Type, "forward") && strings.TrimSpace(r.MatchMode) == "" {
+					r.MatchMode = "prefix"
 				}
 				return s.backend.AddMITMRewrite(ctx, r)
 			},
@@ -664,25 +781,38 @@ func buildToolCatalog() []toolDef {
 	}
 }
 
+func groupSchema(required ...string) map[string]any {
+	return objectSchema(map[string]any{
+		"id":           map[string]any{"type": "string"},
+		"name":         map[string]any{"type": "string"},
+		"enabled":      map[string]any{"type": "boolean"},
+		"domains":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"domainSuffix": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+	}, required...)
+}
+
 func rewriteRuleSchema(extraRequired ...string) map[string]any {
 	req := append([]string{"name", "type", "urlRegex"}, extraRequired...)
 	return objectSchema(map[string]any{
-		"id":              map[string]any{"type": "string"},
-		"name":            map[string]any{"type": "string"},
-		"enabled":         map[string]any{"type": "boolean"},
-		"priority":        map[string]any{"type": "integer"},
-		"type":            map[string]any{"type": "string", "enum": []string{"redirect", "reject", "header", "mock", "body"}},
-		"urlRegex":        map[string]any{"type": "string"},
-		"methods":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		"status":          map[string]any{"type": "integer"},
-		"target":          map[string]any{"type": "string"},
-		"mockBody":        map[string]any{"type": "string"},
-		"bodyPattern":     map[string]any{"type": "string"},
-		"bodyReplacement": map[string]any{"type": "string"},
-		"requestSet":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-		"requestRemove":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		"responseSet":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-		"responseRemove":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"id":                 map[string]any{"type": "string"},
+		"name":               map[string]any{"type": "string"},
+		"groupId":            map[string]any{"type": "string"},
+		"matchMode":          map[string]any{"type": "string", "enum": []string{"prefix", "regex"}},
+		"enabled":            map[string]any{"type": "boolean"},
+		"priority":           map[string]any{"type": "integer"},
+		"type":               map[string]any{"type": "string", "enum": []string{"forward", "redirect", "reject", "header", "mock", "body"}},
+		"urlRegex":           map[string]any{"type": "string"},
+		"methods":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"status":             map[string]any{"type": "integer"},
+		"target":             map[string]any{"type": "string"},
+		"insecureSkipVerify": map[string]any{"type": "boolean"},
+		"mockBody":           map[string]any{"type": "string"},
+		"bodyPattern":        map[string]any{"type": "string"},
+		"bodyReplacement":    map[string]any{"type": "string"},
+		"requestSet":         map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+		"requestRemove":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"responseSet":        map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+		"responseRemove":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 	}, req...)
 }
 

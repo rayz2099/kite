@@ -256,15 +256,27 @@ export interface ItemStatus {
 /** MCPServer 实现无外部依赖的标准 Model Context Protocol JSON-RPC 2.0 服务端，同时驱动 stdio 与本地 HTTP 传输。 */
 export interface MCPServer {}
 
+/** Group 描述一个可整体启停的联调场景分组，开启时自动推导组内规则域名并加入 MITM Scope。 */
+export interface Group {
+  id: string;
+  name: string;
+  enabled: boolean;
+  domains?: string[];
+  domainSuffix?: string[];
+}
+
 /** MITMStatus 聚合本地持久化抓包配置、Root CA 信任状态、运行中 Core 引擎状态与移动端引导服务信息。 */
 export interface MITMStatus {
   enabled: boolean;
   paused: boolean;
   coreRunning: boolean;
+  skipMediaBody: boolean;
   caCertPath: string;
   caFingerprint: string;
   caTrusted: boolean;
   scopes: Scope[];
+  derivedScopes: Scope[];
+  groups: Group[];
   rewrites: RewriteRule[];
   captureCount: number;
   onboarding: OnboardingInfo;
@@ -300,18 +312,22 @@ export interface Presets {
   adBlock: boolean;
 }
 
-/** RewriteRule 描述一条 Surge 风格的 HTTP/HTTPS 请求/响应重写规则，持久化在 mitm.json 并下发至 sing-box MITM Filter 链。 */
+/** RewriteRule 描述一条 Surge 风格的 HTTP/HTTPS 请求/响应重写或透明转发规则，持久化在 mitm.json 并下发至 sing-box MITM Filter 链。 */
 export interface RewriteRule {
   id: string;
   name: string;
+  groupId?: string;
+  /** prefix | regex */
+  matchMode?: string;
   enabled: boolean;
-  /** redirect | reject | header | mock | body */
+  /** forward | redirect | reject | header | mock | body */
   type: string;
   urlRegex: string;
   methods?: string[];
   priority?: number;
   status?: number;
   target?: string;
+  insecureSkipVerify?: boolean;
   requestSet?: Record<string, string>;
   requestRemove?: string[];
   responseSet?: Record<string, string>;
@@ -505,6 +521,10 @@ export const KiteService = {
   addCustomRuleSet(cs: CustomRuleSet): Promise<RuleSetState> {
     return call("KiteService.AddCustomRuleSet", cs);
   },
+  /** AddMITMGroup 新增并持久化一个场景分组，并热同步其推导域名与子规则。 */
+  addMITMGroup(group: Group): Promise<MITMStatus> {
+    return call("KiteService.AddMITMGroup", group);
+  },
   /** AddMITMRewrite 新增并持久化一条 HTTP 重写规则；Core 运行中时若已启用则同步热生效。 */
   addMITMRewrite(rule: RewriteRule): Promise<MITMStatus> {
     return call("KiteService.AddMITMRewrite", rule);
@@ -653,6 +673,10 @@ export const KiteService = {
   refreshSubscription(id: string, useProxy: boolean): Promise<SubscriptionItem> {
     return call("KiteService.RefreshSubscription", id, useProxy);
   },
+  /** RemoveMITMGroup 移除指定分组（子规则归入默认未分组）并热同步运行中的 Core。 */
+  removeMITMGroup(id: string): Promise<MITMStatus> {
+    return call("KiteService.RemoveMITMGroup", id);
+  },
   /** RemoveMITMRewrite 按 ID 移除 HTTP 重写规则；Core 运行中时同步热卸载。 */
   removeMITMRewrite(id: string): Promise<MITMStatus> {
     return call("KiteService.RemoveMITMRewrite", id);
@@ -688,6 +712,10 @@ export const KiteService = {
   /** SetMITMPaused 暂停或恢复向内存抓包缓冲区追加新事件。 */
   setMITMPaused(paused: boolean): Promise<MITMStatus> {
     return call("KiteService.SetMITMPaused", paused);
+  },
+  /** SetMITMSkipMediaBody 切换是否跳过图片/视频等静态媒体 Body 缓冲并热同步运行中的 Core。 */
+  setMITMSkipMediaBody(skip: boolean): Promise<MITMStatus> {
+    return call("KiteService.SetMITMSkipMediaBody", skip);
   },
   /** SetMode 校验并持久化全局 Outbound Mode，若 Core 正在运行则同步下发至 Helper。 */
   setMode(mode: string): Promise<CoreStatus> {
@@ -741,6 +769,10 @@ export const KiteService = {
   syncRuleSets(): Promise<RuleSetSyncSummary> {
     return call("KiteService.SyncRuleSets");
   },
+  /** ToggleMITMGroup 一键切换场景分组启停，并同步刷新自动推导的 MITM Scope 与 Rewrite。 */
+  toggleMITMGroup(id: string, enabled: boolean): Promise<MITMStatus> {
+    return call("KiteService.ToggleMITMGroup", id, enabled);
+  },
   /** ToggleMITMRewrite 切换指定 ID 重写规则的启用态并热同步运行中的 Core。 */
   toggleMITMRewrite(id: string, enabled: boolean): Promise<MITMStatus> {
     return call("KiteService.ToggleMITMRewrite", id, enabled);
@@ -768,6 +800,10 @@ export const KiteService = {
   /** UpdateDNSConfig 校验并持久化 Kite 分流 DNS 配置；若 Core 运行中且当前激活订阅启用了 Kite 规则，则自动热重载生效。 */
   updateDNSConfig(cfg: DnsConfig): Promise<DnsConfig> {
     return call("KiteService.UpdateDNSConfig", cfg);
+  },
+  /** UpdateMITMGroup 更新指定 ID 的场景分组并热同步运行中的 Core。 */
+  updateMITMGroup(group: Group): Promise<MITMStatus> {
+    return call("KiteService.UpdateMITMGroup", group);
   },
   /** UpdateMITMRewrite 校验并更新现有 HTTP 重写规则；Core 运行中时同步热更新或卸载。 */
   updateMITMRewrite(rule: RewriteRule): Promise<MITMStatus> {

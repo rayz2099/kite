@@ -207,6 +207,12 @@ func (h *stubHandler) RemoveMITMRewrite(_ context.Context, _ ipc.MITMRemoveRewri
 	return h.mitmErr
 }
 
+func (h *stubHandler) SyncMITMState(_ context.Context, _ ipc.MITMSyncStateRequest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mitmErr
+}
+
 func tempSocketPath(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "kite-ipc-*")

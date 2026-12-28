@@ -379,6 +379,10 @@ func (f *fakeHelperHandler) RemoveMITMRewrite(_ context.Context, _ ipc.MITMRemov
 	return nil
 }
 
+func (f *fakeHelperHandler) SyncMITMState(_ context.Context, _ ipc.MITMSyncStateRequest) error {
+	return nil
+}
+
 func configHasTUN(raw []byte) bool {
 	var doc struct {
 		Inbounds []map[string]any `json:"inbounds"`

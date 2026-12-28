@@ -43,21 +43,34 @@ type Scope struct {
 	ClientIP     []string `json:"client_ip,omitempty"`
 }
 
-// Config 描述持久化在 <dataDir>/mitm.json 的抓包开关、范围表与 HTTP 重写规则。
+// Config 描述持久化在 <dataDir>/mitm.json 的抓包开关、范围表、场景分组与 HTTP 重写规则。
 type Config struct {
-	Enabled      bool          `json:"enabled"`
-	MaxBodyBytes int           `json:"max_body_bytes,omitempty"`
-	Scopes       []Scope       `json:"scopes"`
-	Rewrites     []RewriteRule `json:"rewrites,omitempty"`
+	Enabled       bool          `json:"enabled"`
+	MaxBodyBytes  int           `json:"max_body_bytes,omitempty"`
+	SkipMediaBody *bool         `json:"skip_media_body,omitempty"`
+	Scopes        []Scope       `json:"scopes"`
+	Groups        []Group       `json:"groups,omitempty"`
+	Rewrites      []RewriteRule `json:"rewrites,omitempty"`
 }
 
-// DefaultConfig 返回安全的默认 MITM 配置（默认关闭，最大 1 MiB 截断采样）。
+// ShouldSkipMediaBody 返回当前是否跳过媒体/二进制响应体缓冲，缺省默认开启以保障图片加载速度。
+func (c Config) ShouldSkipMediaBody() bool {
+	if c.SkipMediaBody == nil {
+		return true
+	}
+	return *c.SkipMediaBody
+}
+
+// DefaultConfig 返回安全的默认 MITM 配置（默认关闭，最大 1 MiB 截断采样，默认跳过媒体 Body 缓冲）。
 func DefaultConfig() Config {
+	skipMedia := true
 	return Config{
-		Enabled:      false,
-		MaxBodyBytes: DefaultMaxBodyBytes,
-		Scopes:       []Scope{},
-		Rewrites:     []RewriteRule{},
+		Enabled:       false,
+		MaxBodyBytes:  DefaultMaxBodyBytes,
+		SkipMediaBody: &skipMedia,
+		Scopes:        []Scope{},
+		Groups:        []Group{},
+		Rewrites:      []RewriteRule{},
 	}
 }
 
@@ -67,6 +80,10 @@ func (c Config) Normalize() Config {
 	if out.MaxBodyBytes <= 0 {
 		out.MaxBodyBytes = DefaultMaxBodyBytes
 	}
+	if out.SkipMediaBody == nil {
+		skipMedia := true
+		out.SkipMediaBody = &skipMedia
+	}
 	if out.Scopes == nil {
 		out.Scopes = []Scope{}
 	} else {
@@ -75,6 +92,15 @@ func (c Config) Normalize() Config {
 			copied[i] = normalizeScope(s)
 		}
 		out.Scopes = copied
+	}
+	if out.Groups == nil {
+		out.Groups = []Group{}
+	} else {
+		copied := make([]Group, len(out.Groups))
+		for i, g := range out.Groups {
+			copied[i] = normalizeGroup(g)
+		}
+		out.Groups = copied
 	}
 	if out.Rewrites == nil {
 		out.Rewrites = []RewriteRule{}
@@ -125,15 +151,33 @@ func (c Config) Validate() error {
 		if err := ValidateScope(s); err != nil {
 			return err
 		}
+		if strings.HasPrefix(s.ID, "group:") {
+			return fmt.Errorf("scope id %q uses reserved prefix group:: %w", s.ID, ErrInvalidConfig)
+		}
 		if _, exists := seen[s.ID]; exists {
 			return fmt.Errorf("duplicate scope id %q: %w", s.ID, ErrScopeExists)
 		}
 		seen[s.ID] = struct{}{}
 	}
+	seenGroups := make(map[string]struct{}, len(c.Groups))
+	for _, g := range c.Groups {
+		if err := ValidateGroup(g); err != nil {
+			return err
+		}
+		if _, exists := seenGroups[g.ID]; exists {
+			return fmt.Errorf("duplicate group id %q: %w", g.ID, ErrGroupExists)
+		}
+		seenGroups[g.ID] = struct{}{}
+	}
 	seenRewrites := make(map[string]struct{}, len(c.Rewrites))
 	for _, r := range c.Rewrites {
 		if err := ValidateRewriteRule(r); err != nil {
 			return err
+		}
+		if r.GroupID != "" {
+			if _, ok := seenGroups[r.GroupID]; !ok {
+				return fmt.Errorf("rewrite %q references unknown group %q: %w", r.ID, r.GroupID, ErrGroupNotFound)
+			}
 		}
 		if _, exists := seenRewrites[r.ID]; exists {
 			return fmt.Errorf("duplicate rewrite id %q: %w", r.ID, ErrRewriteExists)
@@ -265,6 +309,118 @@ func (s *Store) saveLocked(cfg Config) (Config, error) {
 		return Config{}, fmt.Errorf("replace mitm config: %w", err)
 	}
 	return norm, nil
+}
+
+// SetSkipMediaBody 更新是否跳过静态媒体 Body 缓冲并落盘。
+func (s *Store) SetSkipMediaBody(skip bool) (Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.SkipMediaBody = &skip
+	return s.saveLocked(cfg)
+}
+
+// AddGroup 校验并追加新的 MITM 场景分组。
+func (s *Store) AddGroup(group Group) (Config, error) {
+	norm := normalizeGroup(group)
+	if err := ValidateGroup(norm); err != nil {
+		return Config{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	for _, item := range cfg.Groups {
+		if item.ID == norm.ID {
+			return Config{}, fmt.Errorf("group %q: %w", norm.ID, ErrGroupExists)
+		}
+	}
+	cfg.Groups = append(cfg.Groups, norm)
+	return s.saveLocked(cfg)
+}
+
+// UpdateGroup 校验并覆盖更新同 ID 的 MITM 场景分组。
+func (s *Store) UpdateGroup(group Group) (Config, error) {
+	norm := normalizeGroup(group)
+	if err := ValidateGroup(norm); err != nil {
+		return Config{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	for i, item := range cfg.Groups {
+		if item.ID == norm.ID {
+			cfg.Groups[i] = norm
+			return s.saveLocked(cfg)
+		}
+	}
+	return Config{}, fmt.Errorf("group %q: %w", norm.ID, ErrGroupNotFound)
+}
+
+// RemoveGroup 按 ID 删除指定分组，并将其下子规则归入默认未分组；
+// 若分组删除前为停用态，同步关闭其子规则以防止删除后意外恢复转发。
+func (s *Store) RemoveGroup(id string) (Config, error) {
+	trimmed := strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, err
+	}
+	next := make([]Group, 0, len(cfg.Groups))
+	found := false
+	wasEnabled := false
+	for _, item := range cfg.Groups {
+		if item.ID == trimmed {
+			found = true
+			wasEnabled = item.Enabled
+			continue
+		}
+		next = append(next, item)
+	}
+	if !found {
+		return Config{}, fmt.Errorf("group %q: %w", trimmed, ErrGroupNotFound)
+	}
+	cfg.Groups = next
+	for i := range cfg.Rewrites {
+		if cfg.Rewrites[i].GroupID == trimmed {
+			cfg.Rewrites[i].GroupID = ""
+			if !wasEnabled {
+				cfg.Rewrites[i].Enabled = false
+			}
+		}
+	}
+	return s.saveLocked(cfg)
+}
+
+// ToggleGroup 切换指定分组的启用状态并返回更新后配置及分组快照。
+func (s *Store) ToggleGroup(id string, enabled bool) (Config, Group, error) {
+	trimmed := strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadLocked()
+	if err != nil {
+		return Config{}, Group{}, err
+	}
+	for i, item := range cfg.Groups {
+		if item.ID == trimmed {
+			cfg.Groups[i].Enabled = enabled
+			saved, err := s.saveLocked(cfg)
+			if err != nil {
+				return Config{}, Group{}, err
+			}
+			return saved, saved.Groups[i], nil
+		}
+	}
+	return Config{}, Group{}, fmt.Errorf("group %q: %w", trimmed, ErrGroupNotFound)
 }
 
 // SetEnabled 更新持久化开关并返回保存后的最新配置。

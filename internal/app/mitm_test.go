@@ -108,6 +108,41 @@ func TestKiteServiceMITMLifecycleAndRollback(t *testing.T) {
 		t.Fatalf("RemoveMITMRewrite() = (%+v, %v)", st, err)
 	}
 
+	// SkipMediaBody 切换与场景分组 + prefix forward 自动推导 Scope 闭环。
+	st, err = svc.SetMITMSkipMediaBody(ctx, false)
+	if err != nil || st.SkipMediaBody {
+		t.Fatalf("SetMITMSkipMediaBody(false) = (%+v, %v)", st, err)
+	}
+	st, err = svc.AddMITMGroup(ctx, mitm.Group{ID: "dt-dev", Name: "堆糖联调", Enabled: true})
+	if err != nil || len(st.Groups) != 1 {
+		t.Fatalf("AddMITMGroup() = (%+v, %v)", st, err)
+	}
+	st, err = svc.AddMITMRewrite(ctx, mitm.RewriteRule{
+		ID:        "dt-h5",
+		Name:      "H5 走 wale",
+		GroupID:   "dt-dev",
+		MatchMode: "prefix",
+		Enabled:   true,
+		Type:      "forward",
+		URLRegex:  "https://m.duitang.com/static/",
+		Target:    "http://wale:5173/",
+	})
+	if err != nil || len(st.DerivedScopes) != 1 || st.DerivedScopes[0].Domain[0] != "m.duitang.com" {
+		t.Fatalf("expected derived scope for m.duitang.com, got (%+v, %v)", st.DerivedScopes, err)
+	}
+	st, err = svc.ToggleMITMGroup(ctx, "dt-dev", false)
+	if err != nil || len(st.DerivedScopes) != 0 {
+		t.Fatalf("disabled group should clear derived scope: (%+v, %v)", st.DerivedScopes, err)
+	}
+	st, err = svc.RemoveMITMGroup(ctx, "dt-dev")
+	if err != nil || len(st.Groups) != 0 {
+		t.Fatalf("RemoveMITMGroup() = (%+v, %v)", st, err)
+	}
+	st, err = svc.RemoveMITMRewrite(ctx, "dt-h5")
+	if err != nil {
+		t.Fatalf("RemoveMITMRewrite(dt-h5): %v", err)
+	}
+
 	// cURL 与 HAR 导出校验。
 	curlCmd, err := svc.ExportMITMCURL(ctx, "cap-1")
 	if err != nil || !strings.Contains(curlCmd, "https://api.example.com/v1/items") {

@@ -407,7 +407,9 @@ export function CapturePage({
             ) : (
               <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
             )}
-            <span className="font-mono text-[11px]">{status?.scopes.length ?? 0}</span>
+            <span className="font-mono text-[11px]">
+              {(status?.scopes.length ?? 0) + (status?.derivedScopes?.length ?? 0)}
+            </span>
           </button>
 
           {activeChip && (

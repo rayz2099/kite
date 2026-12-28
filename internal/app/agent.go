@@ -346,10 +346,13 @@ func mapMITMStatusToSnapshot(st MITMStatus) agent.MITMSnapshot {
 		Enabled:       st.Enabled,
 		Paused:        st.Paused,
 		CoreRunning:   st.CoreRunning,
+		SkipMediaBody: st.SkipMediaBody,
 		CACertPath:    st.CACertPath,
 		CAFingerprint: st.CAFingerprint,
 		CATrusted:     st.CATrusted,
 		Scopes:        st.Scopes,
+		DerivedScopes: st.DerivedScopes,
+		Groups:        st.Groups,
 		Rewrites:      st.Rewrites,
 		CaptureCount:  st.CaptureCount,
 		Onboarding:    st.Onboarding,
@@ -374,6 +377,46 @@ func (b agentBackend) SetMITMEnabled(ctx context.Context, enabled bool) (agent.M
 
 func (b agentBackend) SetMITMPaused(ctx context.Context, paused bool) (agent.MITMSnapshot, error) {
 	st, err := b.svc.SetMITMPaused(ctx, paused)
+	if err != nil {
+		return agent.MITMSnapshot{}, err
+	}
+	return mapMITMStatusToSnapshot(st), nil
+}
+
+func (b agentBackend) SetMITMSkipMediaBody(ctx context.Context, skip bool) (agent.MITMSnapshot, error) {
+	st, err := b.svc.SetMITMSkipMediaBody(ctx, skip)
+	if err != nil {
+		return agent.MITMSnapshot{}, err
+	}
+	return mapMITMStatusToSnapshot(st), nil
+}
+
+func (b agentBackend) AddMITMGroup(ctx context.Context, g mitm.Group) (agent.MITMSnapshot, error) {
+	st, err := b.svc.AddMITMGroup(ctx, g)
+	if err != nil {
+		return agent.MITMSnapshot{}, err
+	}
+	return mapMITMStatusToSnapshot(st), nil
+}
+
+func (b agentBackend) UpdateMITMGroup(ctx context.Context, g mitm.Group) (agent.MITMSnapshot, error) {
+	st, err := b.svc.UpdateMITMGroup(ctx, g)
+	if err != nil {
+		return agent.MITMSnapshot{}, err
+	}
+	return mapMITMStatusToSnapshot(st), nil
+}
+
+func (b agentBackend) RemoveMITMGroup(ctx context.Context, id string) (agent.MITMSnapshot, error) {
+	st, err := b.svc.RemoveMITMGroup(ctx, id)
+	if err != nil {
+		return agent.MITMSnapshot{}, err
+	}
+	return mapMITMStatusToSnapshot(st), nil
+}
+
+func (b agentBackend) ToggleMITMGroup(ctx context.Context, id string, enabled bool) (agent.MITMSnapshot, error) {
+	st, err := b.svc.ToggleMITMGroup(ctx, id, enabled)
 	if err != nil {
 		return agent.MITMSnapshot{}, err
 	}

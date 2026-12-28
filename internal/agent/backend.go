@@ -28,10 +28,13 @@ type MITMSnapshot struct {
 	Enabled       bool                `json:"enabled"`
 	Paused        bool                `json:"paused"`
 	CoreRunning   bool                `json:"coreRunning"`
+	SkipMediaBody bool                `json:"skipMediaBody"`
 	CACertPath    string              `json:"caCertPath"`
 	CAFingerprint string              `json:"caFingerprint"`
 	CATrusted     bool                `json:"caTrusted"`
 	Scopes        []mitm.Scope        `json:"scopes"`
+	DerivedScopes []mitm.Scope        `json:"derivedScopes"`
+	Groups        []mitm.Group        `json:"groups"`
 	Rewrites      []mitm.RewriteRule  `json:"rewrites"`
 	CaptureCount  int                 `json:"captureCount"`
 	Onboarding    mitm.OnboardingInfo `json:"onboarding"`
@@ -92,6 +95,7 @@ type Backend interface {
 	MITMStatus(ctx context.Context) (MITMSnapshot, error)
 	SetMITMEnabled(ctx context.Context, enabled bool) (MITMSnapshot, error)
 	SetMITMPaused(ctx context.Context, paused bool) (MITMSnapshot, error)
+	SetMITMSkipMediaBody(ctx context.Context, skip bool) (MITMSnapshot, error)
 	ClearMITMCaptures(ctx context.Context) error
 	ListMITMCaptures(ctx context.Context, filter mitm.CaptureFilter) (mitm.CaptureListResult, error)
 	GetMITMCaptureDetail(ctx context.Context, id string) (mitm.Entry, error)
@@ -100,6 +104,10 @@ type Backend interface {
 
 	AddMITMScope(ctx context.Context, scope mitm.Scope) (MITMSnapshot, error)
 	RemoveMITMScope(ctx context.Context, id string) (MITMSnapshot, error)
+	AddMITMGroup(ctx context.Context, g mitm.Group) (MITMSnapshot, error)
+	UpdateMITMGroup(ctx context.Context, g mitm.Group) (MITMSnapshot, error)
+	RemoveMITMGroup(ctx context.Context, id string) (MITMSnapshot, error)
+	ToggleMITMGroup(ctx context.Context, id string, enabled bool) (MITMSnapshot, error)
 	AddMITMRewrite(ctx context.Context, r mitm.RewriteRule) (MITMSnapshot, error)
 	UpdateMITMRewrite(ctx context.Context, r mitm.RewriteRule) (MITMSnapshot, error)
 	RemoveMITMRewrite(ctx context.Context, id string) (MITMSnapshot, error)

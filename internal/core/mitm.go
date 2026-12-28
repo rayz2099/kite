@@ -145,6 +145,29 @@ func (m *Manager) RemoveMITMRewrite(id string) error {
 	return nil
 }
 
+// SyncMITMState 原子替换运行中 Core 的生效 Scopes、编译后 Rewrites、媒体跳过策略与白名单限制态。
+func (m *Manager) SyncMITMState(scopes []mitm.Scope, rewrites []mitm.RewriteRule, skipMediaBody bool, scopeRestricted bool) error {
+	engine, err := m.mitmEngine()
+	if err != nil {
+		return err
+	}
+	adapterScopes := make([]adapter.MITMScope, 0, len(scopes))
+	for _, s := range scopes {
+		adapterScopes = append(adapterScopes, toAdapterScope(s))
+	}
+	adapterFilters := make([]adapter.MITMFilter, 0, len(rewrites))
+	for _, r := range rewrites {
+		if !r.Enabled {
+			continue
+		}
+		adapterFilters = append(adapterFilters, toAdapterFilter(r))
+	}
+	if err := engine.ReplaceState(adapterScopes, adapterFilters, skipMediaBody, scopeRestricted); err != nil {
+		return fmt.Errorf("sync mitm state: %w", err)
+	}
+	return nil
+}
+
 // MITMCaptures 查询当前抓包环形缓冲中符合筛选条件的摘要列表及进程/设备/域名统计。
 func (m *Manager) MITMCaptures(filter mitm.CaptureFilter) mitm.CaptureListResult {
 	if m.mitmBuf == nil {
@@ -235,11 +258,12 @@ func toAdapterFilter(r mitm.RewriteRule) adapter.MITMFilter {
 		},
 		Request:         reqPatch,
 		Response:        respPatch,
-		Status:          r.Status,
-		Target:          r.Target,
-		MockBody:        r.MockBody,
-		BodyPattern:     r.BodyPattern,
-		BodyReplacement: r.BodyReplacement,
+		Status:             r.Status,
+		Target:             r.Target,
+		InsecureSkipVerify: r.InsecureSkipVerify,
+		MockBody:           r.MockBody,
+		BodyPattern:        r.BodyPattern,
+		BodyReplacement:    r.BodyReplacement,
 	}
 }
 

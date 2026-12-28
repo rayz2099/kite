@@ -3,7 +3,9 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -18,10 +20,13 @@ type MITMStatus struct {
 	Enabled       bool                `json:"enabled"`
 	Paused        bool                `json:"paused"`
 	CoreRunning   bool                `json:"coreRunning"`
+	SkipMediaBody bool                `json:"skipMediaBody"`
 	CACertPath    string              `json:"caCertPath"`
 	CAFingerprint string              `json:"caFingerprint"`
 	CATrusted     bool                `json:"caTrusted"`
 	Scopes        []mitm.Scope        `json:"scopes"`
+	DerivedScopes []mitm.Scope        `json:"derivedScopes"`
+	Groups        []mitm.Group        `json:"groups"`
 	Rewrites      []mitm.RewriteRule  `json:"rewrites"`
 	CaptureCount  int                 `json:"captureCount"`
 	Onboarding    mitm.OnboardingInfo `json:"onboarding"`
@@ -54,15 +59,47 @@ func (s *KiteService) attachMITMConfig(opts *profile.SynthOptions) error {
 	if err != nil {
 		return fmt.Errorf("load mitm config: %w", err)
 	}
+	_, _, allScopes := mitm.EffectiveScopes(cfg)
 	opts.MITM = &profile.MITMSynthConfig{
 		CertificatePath: s.mitmCA.CertPath(),
 		KeyPath:         s.mitmCA.KeyPath(),
 		Enabled:         cfg.Enabled,
 		MaxBodyBytes:    cfg.MaxBodyBytes,
-		Scopes:          cfg.Scopes,
-		Rewrites:        cfg.Rewrites,
+		SkipMediaBody:   cfg.ShouldSkipMediaBody(),
+		ScopeRestricted: mitm.IsScopeRestricted(cfg),
+		Scopes:          allScopes,
+		Rewrites:        mitm.EffectiveRewrites(cfg),
 	}
 	return nil
+}
+
+func (s *KiteService) syncRunningMITM(ctx context.Context, cfg mitm.Config) error {
+	st, err := s.ipc.Status(ctx)
+	if err != nil || !st.Running {
+		return nil
+	}
+	_, _, allScopes := mitm.EffectiveScopes(cfg)
+	syncErr := s.ipc.SyncMITMState(ctx, ipc.MITMSyncStateRequest{
+		Scopes:          allScopes,
+		Rewrites:        mitm.EffectiveRewrites(cfg),
+		SkipMediaBody:   cfg.ShouldSkipMediaBody(),
+		ScopeRestricted: mitm.IsScopeRestricted(cfg),
+	})
+	if syncErr != nil {
+		var apiErr *ipc.APIError
+		if errors.As(syncErr, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("kite-helper is outdated and does not support atomic MITM sync; please reinstall/upgrade helper: %w", syncErr)
+		}
+		return syncErr
+	}
+	return nil
+}
+
+func (s *KiteService) rollbackMITMConfig(prev mitm.Config, opErr error) error {
+	if _, rbErr := s.mitmStore.Save(prev); rbErr != nil {
+		return fmt.Errorf("%w (rollback failed: %v)", opErr, rbErr)
+	}
+	return opErr
 }
 
 // GetMITMStatus 返回当前 MITM 解密开关、抓包范围、Root CA 信任状态与内存抓包数量。
@@ -80,13 +117,17 @@ func (s *KiteService) GetMITMStatus(ctx context.Context) (MITMStatus, error) {
 	}
 	certPath := s.mitmCA.CertPath()
 	trusted := mitm.IsCATrusted(ctx, certPath)
+	_, derivedScopes, _ := mitm.EffectiveScopes(cfg)
 
 	out := MITMStatus{
 		Enabled:       cfg.Enabled,
+		SkipMediaBody: cfg.ShouldSkipMediaBody(),
 		CACertPath:    certPath,
 		CAFingerprint: fp,
 		CATrusted:     trusted,
 		Scopes:        cfg.Scopes,
+		DerivedScopes: derivedScopes,
+		Groups:        cfg.Groups,
 		Rewrites:      cfg.Rewrites,
 		Onboarding:    s.mitmOnboarding.Info(),
 	}
@@ -96,12 +137,17 @@ func (s *KiteService) GetMITMStatus(ctx context.Context) (MITMStatus, error) {
 		if live, err := s.ipc.MITMStatus(ctx); err == nil {
 			out.Enabled = live.Enabled
 			out.Paused = live.Paused
-			out.Scopes = live.Scopes
 			out.CaptureCount = live.CaptureCount
 		}
 	}
 	if out.Scopes == nil {
 		out.Scopes = []mitm.Scope{}
+	}
+	if out.DerivedScopes == nil {
+		out.DerivedScopes = []mitm.Scope{}
+	}
+	if out.Groups == nil {
+		out.Groups = []mitm.Group{}
 	}
 	if out.Rewrites == nil {
 		out.Rewrites = []mitm.RewriteRule{}
@@ -111,20 +157,25 @@ func (s *KiteService) GetMITMStatus(ctx context.Context) (MITMStatus, error) {
 
 // SetMITMEnabled 持久化 HTTPS/HTTP 解密总开关；Core 运行中时优先热更新，否则等待下次启动生效。
 func (s *KiteService) SetMITMEnabled(ctx context.Context, enabled bool) (MITMStatus, error) {
+	s.mitmMu.Lock()
 	prev, err := s.mitmStore.Load()
 	if err != nil {
+		s.mitmMu.Unlock()
 		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
 	}
 	if _, err := s.mitmStore.SetEnabled(enabled); err != nil {
+		s.mitmMu.Unlock()
 		return MITMStatus{}, fmt.Errorf("save mitm enabled: %w", err)
 	}
 
 	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
 		if err := s.ipc.SetMITMEnabled(ctx, ipc.MITMToggleRequest{Enabled: enabled}); err != nil {
-			_, _ = s.mitmStore.SetEnabled(prev.Enabled)
-			return MITMStatus{}, fmt.Errorf("toggle running mitm: %w", err)
+			rbErr := s.rollbackMITMConfig(prev, fmt.Errorf("toggle running mitm: %w", err))
+			s.mitmMu.Unlock()
+			return MITMStatus{}, rbErr
 		}
 	}
+	s.mitmMu.Unlock()
 
 	s.notifyStateChanged()
 	return s.GetMITMStatus(ctx)
@@ -138,115 +189,111 @@ func (s *KiteService) SetMITMPaused(ctx context.Context, paused bool) (MITMStatu
 	return s.GetMITMStatus(ctx)
 }
 
-// AddMITMScope 校验并持久化一条抓包范围；Core 运行中时同步热加载到内存引擎。
-func (s *KiteService) AddMITMScope(ctx context.Context, scope mitm.Scope) (MITMStatus, error) {
-	if _, err := s.mitmStore.AddScope(scope); err != nil {
-		return MITMStatus{}, fmt.Errorf("save mitm scope: %w", err)
+// mutateMITM 在互斥锁下串行化「读取旧快照 -> 落盘更新 -> 原子热同步 -> 失败回滚」完整事务。
+func (s *KiteService) mutateMITM(
+	ctx context.Context,
+	op string,
+	apply func() (mitm.Config, error),
+) (MITMStatus, error) {
+	s.mitmMu.Lock()
+	prev, err := s.mitmStore.Load()
+	if err != nil {
+		s.mitmMu.Unlock()
+		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
 	}
-	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
-		if err := s.ipc.AddMITMScope(ctx, scope); err != nil {
-			_, _ = s.mitmStore.RemoveScope(scope.ID)
-			return MITMStatus{}, fmt.Errorf("apply mitm scope to core: %w", err)
-		}
+	cfg, err := apply()
+	if err != nil {
+		s.mitmMu.Unlock()
+		return MITMStatus{}, fmt.Errorf("%s: %w", op, err)
 	}
+	if err := s.syncRunningMITM(ctx, cfg); err != nil {
+		rbErr := s.rollbackMITMConfig(prev, fmt.Errorf("sync %s: %w", op, err))
+		s.mitmMu.Unlock()
+		return MITMStatus{}, rbErr
+	}
+	s.mitmMu.Unlock()
 
 	s.notifyStateChanged()
 	return s.GetMITMStatus(ctx)
+}
+
+// AddMITMScope 校验并持久化一条抓包范围；Core 运行中时同步热加载到内存引擎。
+func (s *KiteService) AddMITMScope(ctx context.Context, scope mitm.Scope) (MITMStatus, error) {
+	return s.mutateMITM(ctx, "add mitm scope", func() (mitm.Config, error) {
+		return s.mitmStore.AddScope(scope)
+	})
 }
 
 // RemoveMITMScope 移除指定 ID 的抓包范围；Core 运行中时同步热卸载。
 func (s *KiteService) RemoveMITMScope(ctx context.Context, id string) (MITMStatus, error) {
-	prev, err := s.mitmStore.Load()
-	if err != nil {
-		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
-	}
-	if _, err := s.mitmStore.RemoveScope(id); err != nil {
-		return MITMStatus{}, fmt.Errorf("remove mitm scope: %w", err)
-	}
-	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
-		if err := s.ipc.RemoveMITMScope(ctx, ipc.MITMRemoveScopeRequest{ID: id}); err != nil {
-			_, _ = s.mitmStore.Save(prev)
-			return MITMStatus{}, fmt.Errorf("remove mitm scope from core: %w", err)
-		}
-	}
-
-	s.notifyStateChanged()
-	return s.GetMITMStatus(ctx)
+	return s.mutateMITM(ctx, "remove mitm scope", func() (mitm.Config, error) {
+		return s.mitmStore.RemoveScope(id)
+	})
 }
 
-// AddMITMRewrite 新增并持久化一条 HTTP 重写规则；Core 运行中时若已启用则同步热生效。
+// SetMITMSkipMediaBody 切换是否跳过图片/视频等静态媒体 Body 缓冲并热同步运行中的 Core。
+func (s *KiteService) SetMITMSkipMediaBody(ctx context.Context, skip bool) (MITMStatus, error) {
+	return s.mutateMITM(ctx, "set mitm skip_media_body", func() (mitm.Config, error) {
+		return s.mitmStore.SetSkipMediaBody(skip)
+	})
+}
+
+// AddMITMGroup 新增并持久化一个场景分组，并热同步其推导域名与子规则。
+func (s *KiteService) AddMITMGroup(ctx context.Context, group mitm.Group) (MITMStatus, error) {
+	return s.mutateMITM(ctx, "add mitm group", func() (mitm.Config, error) {
+		return s.mitmStore.AddGroup(group)
+	})
+}
+
+// UpdateMITMGroup 更新指定 ID 的场景分组并热同步运行中的 Core。
+func (s *KiteService) UpdateMITMGroup(ctx context.Context, group mitm.Group) (MITMStatus, error) {
+	return s.mutateMITM(ctx, "update mitm group", func() (mitm.Config, error) {
+		return s.mitmStore.UpdateGroup(group)
+	})
+}
+
+// RemoveMITMGroup 移除指定分组（停用分组下的子规则同步关闭）并热同步运行中的 Core。
+func (s *KiteService) RemoveMITMGroup(ctx context.Context, id string) (MITMStatus, error) {
+	return s.mutateMITM(ctx, "remove mitm group", func() (mitm.Config, error) {
+		return s.mitmStore.RemoveGroup(id)
+	})
+}
+
+// ToggleMITMGroup 一键切换场景分组启停，并同步刷新自动推导的 MITM Scope 与 Rewrite。
+func (s *KiteService) ToggleMITMGroup(ctx context.Context, id string, enabled bool) (MITMStatus, error) {
+	return s.mutateMITM(ctx, "toggle mitm group", func() (mitm.Config, error) {
+		cfg, _, err := s.mitmStore.ToggleGroup(id, enabled)
+		return cfg, err
+	})
+}
+
+// AddMITMRewrite 新增并持久化一条 HTTP 重写规则；Core 运行中时同步生效范围与规则。
 func (s *KiteService) AddMITMRewrite(ctx context.Context, rule mitm.RewriteRule) (MITMStatus, error) {
-	if _, err := s.mitmStore.AddRewrite(rule); err != nil {
-		return MITMStatus{}, fmt.Errorf("save mitm rewrite: %w", err)
-	}
-	if st, err := s.ipc.Status(ctx); err == nil && st.Running && rule.Enabled {
-		if err := s.ipc.UpsertMITMRewrite(ctx, rule); err != nil {
-			_, _ = s.mitmStore.RemoveRewrite(rule.ID)
-			return MITMStatus{}, fmt.Errorf("apply mitm rewrite to core: %w", err)
-		}
-	}
-
-	s.notifyStateChanged()
-	return s.GetMITMStatus(ctx)
+	return s.mutateMITM(ctx, "add mitm rewrite", func() (mitm.Config, error) {
+		return s.mitmStore.AddRewrite(rule)
+	})
 }
 
-// UpdateMITMRewrite 校验并更新现有 HTTP 重写规则；Core 运行中时同步热更新或卸载。
+// UpdateMITMRewrite 校验并更新现有 HTTP 重写规则；Core 运行中时同步热更新。
 func (s *KiteService) UpdateMITMRewrite(ctx context.Context, rule mitm.RewriteRule) (MITMStatus, error) {
-	prev, err := s.mitmStore.Load()
-	if err != nil {
-		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
-	}
-	if _, err := s.mitmStore.UpdateRewrite(rule); err != nil {
-		return MITMStatus{}, fmt.Errorf("update mitm rewrite: %w", err)
-	}
-	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
-		if err := s.ipc.UpsertMITMRewrite(ctx, rule); err != nil {
-			_, _ = s.mitmStore.Save(prev)
-			return MITMStatus{}, fmt.Errorf("sync mitm rewrite to core: %w", err)
-		}
-	}
-
-	s.notifyStateChanged()
-	return s.GetMITMStatus(ctx)
+	return s.mutateMITM(ctx, "update mitm rewrite", func() (mitm.Config, error) {
+		return s.mitmStore.UpdateRewrite(rule)
+	})
 }
 
 // RemoveMITMRewrite 按 ID 移除 HTTP 重写规则；Core 运行中时同步热卸载。
 func (s *KiteService) RemoveMITMRewrite(ctx context.Context, id string) (MITMStatus, error) {
-	prev, err := s.mitmStore.Load()
-	if err != nil {
-		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
-	}
-	if _, err := s.mitmStore.RemoveRewrite(id); err != nil {
-		return MITMStatus{}, fmt.Errorf("remove mitm rewrite: %w", err)
-	}
-	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
-		_ = s.ipc.RemoveMITMRewrite(ctx, ipc.MITMRemoveRewriteRequest{ID: id})
-	}
-	_ = prev
-
-	s.notifyStateChanged()
-	return s.GetMITMStatus(ctx)
+	return s.mutateMITM(ctx, "remove mitm rewrite", func() (mitm.Config, error) {
+		return s.mitmStore.RemoveRewrite(id)
+	})
 }
 
 // ToggleMITMRewrite 切换指定 ID 重写规则的启用态并热同步运行中的 Core。
 func (s *KiteService) ToggleMITMRewrite(ctx context.Context, id string, enabled bool) (MITMStatus, error) {
-	prev, err := s.mitmStore.Load()
-	if err != nil {
-		return MITMStatus{}, fmt.Errorf("load mitm config: %w", err)
-	}
-	_, rule, err := s.mitmStore.ToggleRewrite(id, enabled)
-	if err != nil {
-		return MITMStatus{}, fmt.Errorf("toggle mitm rewrite: %w", err)
-	}
-	if st, err := s.ipc.Status(ctx); err == nil && st.Running {
-		if err := s.ipc.UpsertMITMRewrite(ctx, rule); err != nil {
-			_, _ = s.mitmStore.Save(prev)
-			return MITMStatus{}, fmt.Errorf("sync toggled mitm rewrite: %w", err)
-		}
-	}
-
-	s.notifyStateChanged()
-	return s.GetMITMStatus(ctx)
+	return s.mutateMITM(ctx, "toggle mitm rewrite", func() (mitm.Config, error) {
+		cfg, _, err := s.mitmStore.ToggleRewrite(id, enabled)
+		return cfg, err
+	})
 }
 
 // InstallMITMCA 确保 Root CA 存在并将其安装至当前操作系统的用户/系统受信任根证书库。

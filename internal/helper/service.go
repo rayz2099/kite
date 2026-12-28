@@ -47,6 +47,7 @@ type CoreController interface {
 	MITMExportEntries(ctx context.Context, filter mitm.CaptureFilter) ([]mitm.Entry, error)
 	UpsertMITMRewrite(ctx context.Context, rule mitm.RewriteRule) error
 	RemoveMITMRewrite(ctx context.Context, id string) error
+	SyncMITMState(ctx context.Context, scopes []mitm.Scope, rewrites []mitm.RewriteRule, skipMediaBody bool, scopeRestricted bool) error
 }
 
 // Config 定义 Helper 守护进程的监听端点与版本标识。
@@ -266,6 +267,14 @@ func (s *Service) RemoveMITMRewrite(ctx context.Context, req ipc.MITMRemoveRewri
 	}
 	if err := s.ctrl.RemoveMITMRewrite(ctx, req.ID); err != nil {
 		return fmt.Errorf("remove mitm rewrite: %w", err)
+	}
+	return nil
+}
+
+// SyncMITMState 将生效的 Scopes、已编译 Rewrites、媒体跳过策略与白名单限制态原子同步到运行中 Core。
+func (s *Service) SyncMITMState(ctx context.Context, req ipc.MITMSyncStateRequest) error {
+	if err := s.ctrl.SyncMITMState(ctx, req.Scopes, req.Rewrites, req.SkipMediaBody, req.ScopeRestricted); err != nil {
+		return fmt.Errorf("sync mitm state: %w", err)
 	}
 	return nil
 }

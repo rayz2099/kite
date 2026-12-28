@@ -18,6 +18,7 @@ import {
   type GroupCount,
   type HostEntry,
   type ItemStatus,
+  type Group as MITMGroup,
   type MITMStatus,
   type OnboardingInfo,
   type PolicyGroup,
@@ -78,6 +79,7 @@ export type {
   GroupCount,
   HostEntry,
   ItemStatus,
+  MITMGroup,
   MITMStatus,
   OnboardingInfo,
   PolicyGroup,
@@ -481,6 +483,34 @@ export async function toggleMITMRewrite(
   enabled: boolean,
 ): Promise<MITMStatus> {
   return KiteService.toggleMITMRewrite(id, enabled);
+}
+
+/** 切换是否跳过图片/视频等静态媒体 Body 缓冲。 */
+export async function setMITMSkipMediaBody(skip: boolean): Promise<MITMStatus> {
+  return KiteService.setMITMSkipMediaBody(skip);
+}
+
+/** 新增 MITM 联调场景分组。 */
+export async function addMITMGroup(group: MITMGroup): Promise<MITMStatus> {
+  return KiteService.addMITMGroup(group);
+}
+
+/** 更新 MITM 联调场景分组。 */
+export async function updateMITMGroup(group: MITMGroup): Promise<MITMStatus> {
+  return KiteService.updateMITMGroup(group);
+}
+
+/** 移除 MITM 联调场景分组（子规则归入默认分组）。 */
+export async function removeMITMGroup(id: string): Promise<MITMStatus> {
+  return KiteService.removeMITMGroup(id);
+}
+
+/** 一键启停整个 MITM 联调场景分组。 */
+export async function toggleMITMGroup(
+  id: string,
+  enabled: boolean,
+): Promise<MITMStatus> {
+  return KiteService.toggleMITMGroup(id, enabled);
 }
 
 /** 读取本地 Agent 接入状态（HTTP MCP 监听态、Token、安全策略与外部客户端 Skill 状态）。 */

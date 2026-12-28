@@ -225,6 +225,26 @@ func (f *fakeBackend) ToggleMITMRewrite(ctx context.Context, _ string, _ bool) (
 	return f.MITMStatus(ctx)
 }
 
+func (f *fakeBackend) SetMITMSkipMediaBody(ctx context.Context, _ bool) (MITMSnapshot, error) {
+	return f.MITMStatus(ctx)
+}
+
+func (f *fakeBackend) AddMITMGroup(ctx context.Context, _ mitm.Group) (MITMSnapshot, error) {
+	return f.MITMStatus(ctx)
+}
+
+func (f *fakeBackend) UpdateMITMGroup(ctx context.Context, _ mitm.Group) (MITMSnapshot, error) {
+	return f.MITMStatus(ctx)
+}
+
+func (f *fakeBackend) RemoveMITMGroup(ctx context.Context, _ string) (MITMSnapshot, error) {
+	return f.MITMStatus(ctx)
+}
+
+func (f *fakeBackend) ToggleMITMGroup(ctx context.Context, _ string, _ bool) (MITMSnapshot, error) {
+	return f.MITMStatus(ctx)
+}
+
 func (f *fakeBackend) StartMITMOnboarding(_ context.Context) (mitm.OnboardingInfo, error) {
 	f.mu.Lock()
 	f.onboarding = mitm.OnboardingInfo{Running: true, CertURL: "http://192.168.1.10:19000/ca.crt"}

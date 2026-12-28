@@ -15,7 +15,7 @@ import (
 	"github.com/rayz2099/kite/internal/mitm"
 )
 
-var defaultHelperVersion = "0.0.17"
+var defaultHelperVersion = "0.0.18"
 
 // coreAdapter 将 core.Manager 适配为 helper.CoreController，使 helper 与 sing-box 构建标签完全隔离。
 type coreAdapter struct {
@@ -208,6 +208,10 @@ func (a *coreAdapter) UpsertMITMRewrite(_ context.Context, rule mitm.RewriteRule
 
 func (a *coreAdapter) RemoveMITMRewrite(_ context.Context, id string) error {
 	return mapCoreError(a.mgr.RemoveMITMRewrite(id))
+}
+
+func (a *coreAdapter) SyncMITMState(_ context.Context, scopes []mitm.Scope, rewrites []mitm.RewriteRule, skipMediaBody bool, scopeRestricted bool) error {
+	return mapCoreError(a.mgr.SyncMITMState(scopes, rewrites, skipMediaBody, scopeRestricted))
 }
 
 func mapCoreConnections(in []core.ConnectionSummary) []ipc.ConnectionSummary {

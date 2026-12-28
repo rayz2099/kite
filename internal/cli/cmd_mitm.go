@@ -28,7 +28,9 @@ func newMITMCmd(rt *cliRuntime) *cobra.Command {
 		newMITMResumeCmd(rt),
 		newMITMCACmd(rt),
 		newMITMScopeCmd(rt),
+		newMITMGroupCmd(rt),
 		newMITMRewriteCmd(rt),
+		newMITMSkipMediaCmd(rt),
 		newMITMCapturesCmd(rt),
 		newMITMShowCmd(rt),
 		newMITMCURLCmd(rt),
@@ -629,23 +631,78 @@ func newMITMRewriteToggleCmd(rt *cliRuntime, use, short string, enabled bool) *c
 	}
 }
 
-func newMITMRewriteAddCmd(rt *cliRuntime) *cobra.Command {
+func newMITMGroupCmd(rt *cliRuntime) *cobra.Command {
+	grp := &cobra.Command{
+		Use:   "group",
+		Short: "Manage composable MITM dev groups",
+	}
+	grp.AddCommand(
+		&cobra.Command{
+			Use:   "list",
+			Short: "List MITM dev groups",
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				p, err := rt.printer()
+				if err != nil {
+					return err
+				}
+				svc, err := rt.service()
+				if err != nil {
+					return err
+				}
+				st, err := svc.GetMITMStatus(defaultContext(cmd))
+				if err != nil {
+					return err
+				}
+				if p.isJSON() {
+					return p.printJSON(st.Groups)
+				}
+				rows := make([][]string, 0, len(st.Groups))
+				for _, g := range st.Groups {
+					rows = append(rows, []string{g.ID, boolWord(g.Enabled), g.Name, strings.Join(g.Domains, ",")})
+				}
+				return p.printTable([]string{"ID", "ENABLED", "NAME", "EXTRA DOMAINS"}, rows)
+			},
+		},
+		newMITMGroupAddCmd(rt),
+		newMITMGroupToggleCmd(rt, "enable", "Enable a MITM dev group", true),
+		newMITMGroupToggleCmd(rt, "disable", "Disable a MITM dev group", false),
+		&cobra.Command{
+			Use:   "remove <id>",
+			Short: "Remove a MITM dev group by ID (child rules become ungrouped)",
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				p, err := rt.printer()
+				if err != nil {
+					return err
+				}
+				svc, err := rt.service()
+				if err != nil {
+					return err
+				}
+				st, err := svc.RemoveMITMGroup(defaultContext(cmd), args[0])
+				if err != nil {
+					return err
+				}
+				if p.isJSON() {
+					return p.printJSON(st)
+				}
+				return p.printKV([][2]string{{"Remaining Groups", strconv.Itoa(len(st.Groups))}})
+			},
+		},
+	)
+	return grp
+}
+
+func newMITMGroupAddCmd(rt *cliRuntime) *cobra.Command {
 	var (
-		ruleType    string
-		name        string
-		urlRegex    string
-		target      string
-		status      int
-		priority    int
-		reqHeaders  []string
-		respHeaders []string
-		bodyPattern string
-		bodyReplace string
-		mockBody    string
+		name    string
+		domains []string
+		suffix  []string
+		enabled bool
 	)
 	cmd := &cobra.Command{
 		Use:   "add <id>",
-		Short: "Add a new HTTP rewrite rule",
+		Short: "Create a MITM dev group",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := rt.printer()
@@ -656,20 +713,140 @@ func newMITMRewriteAddCmd(rt *cliRuntime) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			st, err := svc.AddMITMGroup(defaultContext(cmd), mitm.Group{
+				ID:           args[0],
+				Name:         name,
+				Enabled:      enabled,
+				Domains:      domains,
+				DomainSuffix: suffix,
+			})
+			if err != nil {
+				return err
+			}
+			if p.isJSON() {
+				return p.printJSON(st)
+			}
+			return p.printKV([][2]string{{"Group Added", args[0]}, {"Enabled", boolWord(enabled)}})
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "Display name")
+	cmd.Flags().StringSliceVar(&domains, "domain", nil, "Extra exact domain(s) to decrypt")
+	cmd.Flags().StringSliceVar(&suffix, "domain-suffix", nil, "Extra domain suffix(es) to decrypt")
+	cmd.Flags().BoolVar(&enabled, "enabled", true, "Enable group immediately")
+	return cmd
+}
+
+func newMITMGroupToggleCmd(rt *cliRuntime, use, short string, enabled bool) *cobra.Command {
+	return &cobra.Command{
+		Use:   use + " <id>",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := rt.printer()
+			if err != nil {
+				return err
+			}
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			st, err := svc.ToggleMITMGroup(defaultContext(cmd), args[0], enabled)
+			if err != nil {
+				return err
+			}
+			if p.isJSON() {
+				return p.printJSON(st)
+			}
+			return p.printKV([][2]string{{"Group ID", args[0]}, {"Enabled", boolWord(enabled)}})
+		},
+	}
+}
+
+func newMITMSkipMediaCmd(rt *cliRuntime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "skip-media <on|off>",
+		Short: "Toggle skipping body buffering for static media responses",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := rt.printer()
+			if err != nil {
+				return err
+			}
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			var skip bool
+			switch strings.ToLower(strings.TrimSpace(args[0])) {
+			case "on", "true", "1":
+				skip = true
+			case "off", "false", "0":
+				skip = false
+			default:
+				return fmt.Errorf("expected on or off, got %q", args[0])
+			}
+			st, err := svc.SetMITMSkipMediaBody(defaultContext(cmd), skip)
+			if err != nil {
+				return err
+			}
+			if p.isJSON() {
+				return p.printJSON(st)
+			}
+			return p.printKV([][2]string{{"Skip Media Body", boolWord(st.SkipMediaBody)}})
+		},
+	}
+}
+
+func newMITMRewriteAddCmd(rt *cliRuntime) *cobra.Command {
+	var (
+		ruleType    string
+		name        string
+		groupID     string
+		matchMode   string
+		urlRegex    string
+		target      string
+		insecure    bool
+		status      int
+		priority    int
+		reqHeaders  []string
+		respHeaders []string
+		bodyPattern string
+		bodyReplace string
+		mockBody    string
+	)
+	cmd := &cobra.Command{
+		Use:   "add <id>",
+		Short: "Add a new HTTP rewrite or transparent forward rule",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := rt.printer()
+			if err != nil {
+				return err
+			}
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			if strings.EqualFold(ruleType, "forward") && !cmd.Flags().Changed("match-mode") {
+				matchMode = "prefix"
+			}
 			rule := mitm.RewriteRule{
-				ID:              args[0],
-				Name:            name,
-				Enabled:         true,
-				Type:            ruleType,
-				URLRegex:        urlRegex,
-				Priority:        priority,
-				Status:          status,
-				Target:          target,
-				RequestSet:      parseKVHeaders(reqHeaders),
-				ResponseSet:     parseKVHeaders(respHeaders),
-				BodyPattern:     bodyPattern,
-				BodyReplacement: bodyReplace,
-				MockBody:        mockBody,
+				ID:                 args[0],
+				Name:               name,
+				GroupID:            groupID,
+				MatchMode:          matchMode,
+				Enabled:            true,
+				Type:               ruleType,
+				URLRegex:           urlRegex,
+				Priority:           priority,
+				Status:             status,
+				Target:             target,
+				InsecureSkipVerify: insecure,
+				RequestSet:         parseKVHeaders(reqHeaders),
+				ResponseSet:        parseKVHeaders(respHeaders),
+				BodyPattern:        bodyPattern,
+				BodyReplacement:    bodyReplace,
+				MockBody:           mockBody,
 			}
 			st, err := svc.AddMITMRewrite(defaultContext(cmd), rule)
 			if err != nil {
@@ -681,10 +858,13 @@ func newMITMRewriteAddCmd(rt *cliRuntime) *cobra.Command {
 			return p.printKV([][2]string{{"Rewrite Added", rule.ID}, {"Total Rewrites", strconv.Itoa(len(st.Rewrites))}})
 		},
 	}
-	cmd.Flags().StringVar(&ruleType, "type", "redirect", "Rewrite type (redirect|reject|header|mock|body)")
+	cmd.Flags().StringVar(&ruleType, "type", "redirect", "Rewrite type (forward|redirect|reject|header|mock|body)")
 	cmd.Flags().StringVar(&name, "name", "", "Display name")
-	cmd.Flags().StringVar(&urlRegex, "url", "", "URL regex to match")
-	cmd.Flags().StringVar(&target, "target", "", "Redirect target URL")
+	cmd.Flags().StringVar(&groupID, "group", "", "Optional MITM dev group ID")
+	cmd.Flags().StringVar(&matchMode, "match-mode", "", "URL match mode (prefix|regex; defaults to prefix for forward, regex otherwise)")
+	cmd.Flags().StringVar(&urlRegex, "url", "", "URL prefix or regex to match")
+	cmd.Flags().StringVar(&target, "target", "", "Forward or redirect target URL")
+	cmd.Flags().BoolVar(&insecure, "insecure", false, "Skip TLS verification for forward upstream")
 	cmd.Flags().IntVar(&status, "status", 0, "HTTP status code (302/307/403/200)")
 	cmd.Flags().IntVar(&priority, "priority", 0, "Execution priority (lower runs first)")
 	cmd.Flags().StringArrayVar(&reqHeaders, "req-header", nil, "Request header KEY=VALUE")

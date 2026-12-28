@@ -23,6 +23,7 @@ import {
   installMITMCA,
   removeMITMScope,
   setMITMEnabled,
+  setMITMSkipMediaBody,
   startMITMOnboarding,
   stopMITMOnboarding,
 } from "../api/kite";
@@ -59,6 +60,7 @@ export function DecryptPage({
   const { t } = useI18n();
   const [status, setStatus] = useState<MITMStatus | null>(null);
   const [busyToggle, setBusyToggle] = useState(false);
+  const [busySkipMedia, setBusySkipMedia] = useState(false);
   const [caBusy, setCaBusy] = useState(false);
   const [copiedPem, setCopiedPem] = useState(false);
 
@@ -111,6 +113,17 @@ export function DecryptPage({
       onError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyToggle(false);
+    }
+  }
+
+  async function handleToggleSkipMedia(nextVal: boolean) {
+    setBusySkipMedia(true);
+    try {
+      setStatus(await setMITMSkipMediaBody(nextVal));
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusySkipMedia(false);
     }
   }
 
@@ -215,41 +228,62 @@ export function DecryptPage({
   }
 
   const scopes = status?.scopes ?? [];
+  const derivedScopes = status?.derivedScopes ?? [];
+  const totalScopeCount = scopes.length + derivedScopes.length;
 
   return (
     <div className="h-full overflow-y-auto px-6 pb-6 pt-2">
       <div className="mx-auto max-w-4xl space-y-3.5">
         {/* 总控卡片 */}
-        <section className="glass-card flex items-center justify-between gap-3 rounded-2xl px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/15 text-sky-500">
-              <LockOpen className="h-4 w-4" />
-            </div>
-            <span className="text-[14px] font-semibold text-[var(--text-primary)]">
-              {t("decrypt.title")}
-            </span>
-            {!core.running && (
-              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
-                {t("capture.coreOffline")}
+        <section className="glass-card divide-y divide-[var(--glass-divider)] rounded-2xl">
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/15 text-sky-500">
+                <LockOpen className="h-4 w-4" />
+              </div>
+              <span className="text-[14px] font-semibold text-[var(--text-primary)]">
+                {t("decrypt.title")}
               </span>
-            )}
+              {!core.running && (
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+                  {t("capture.coreOffline")}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                title={t("decrypt.openCapture")}
+                aria-label={t("decrypt.openCapture")}
+                onClick={() => onNavigate("capture")}
+                className="glass-pill inline-flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <ScanSearch className="h-4 w-4 text-sky-500" />
+              </button>
+              <GlassSwitch
+                checked={Boolean(status?.enabled)}
+                disabled={busyToggle}
+                label={t("capture.decrypt")}
+                onChange={(next) => void handleToggleEnabled(next)}
+              />
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              title={t("decrypt.openCapture")}
-              aria-label={t("decrypt.openCapture")}
-              onClick={() => onNavigate("capture")}
-              className="glass-pill inline-flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <ScanSearch className="h-4 w-4 text-sky-500" />
-            </button>
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                {t("decrypt.skipMediaTitle")}
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {t("decrypt.skipMediaHint")}
+              </div>
+            </div>
             <GlassSwitch
-              checked={Boolean(status?.enabled)}
-              disabled={busyToggle}
-              label={t("capture.decrypt")}
-              onChange={(next) => void handleToggleEnabled(next)}
+              checked={status?.skipMediaBody ?? true}
+              disabled={busySkipMedia}
+              label={t("decrypt.skipMediaTitle")}
+              onChange={(next) => void handleToggleSkipMedia(next)}
             />
           </div>
         </section>
@@ -325,12 +359,42 @@ export function DecryptPage({
                 {t("capture.scopeModalTitle")}
               </span>
               <span className="rounded-full bg-[var(--glass-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
-                {scopes.length === 0
+                {totalScopeCount === 0
                   ? t("capture.scopeAllDefault")
-                  : `${scopes.length}`}
+                  : `${totalScopeCount}`}
               </span>
             </div>
           </div>
+
+          {derivedScopes.length > 0 && (
+            <div className="mt-2.5 rounded-xl bg-sky-500/6 px-3 py-2">
+              <div className="mb-1.5 text-[10.5px] font-medium text-sky-600 dark:text-sky-300">
+                {t("decrypt.derivedScopesTitle")}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {derivedScopes.map((ds) => {
+                  const rawId = ds.id.replace(/^group:/, "");
+                  const groupObj = status?.groups?.find((g) => g.id === rawId);
+                  const label = groupObj?.name || rawId;
+                  const hosts = [
+                    ...(ds.domain ?? []),
+                    ...(ds.domain_suffix ?? []).map((s) => `*.${s}`),
+                  ];
+                  return (
+                    <span
+                      key={ds.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/20 bg-[var(--glass-panel)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
+                    >
+                      <span className="font-semibold text-sky-600 dark:text-sky-300">
+                        {label}
+                      </span>
+                      <span>{hosts.join(", ")}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {scopes.length > 0 && (
             <div className="mt-2.5 space-y-1.5">

@@ -3,34 +3,40 @@ package mitm
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 )
 
-// RewriteRule 描述一条 Surge 风格的 HTTP/HTTPS 请求/响应重写规则，持久化在 mitm.json 并下发至 sing-box MITM Filter 链。
+// RewriteRule 描述一条 Surge 风格的 HTTP/HTTPS 请求/响应重写或透明转发规则，持久化在 mitm.json 并下发至 sing-box MITM Filter 链。
 type RewriteRule struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	Enabled         bool              `json:"enabled"`
-	Type            string            `json:"type"` // redirect | reject | header | mock | body
-	URLRegex        string            `json:"urlRegex"`
-	Methods         []string          `json:"methods,omitempty"`
-	Priority        int               `json:"priority,omitempty"`
-	Status          int               `json:"status,omitempty"`
-	Target          string            `json:"target,omitempty"`
-	RequestSet      map[string]string `json:"requestSet,omitempty"`
-	RequestRemove   []string          `json:"requestRemove,omitempty"`
-	ResponseSet     map[string]string `json:"responseSet,omitempty"`
-	ResponseRemove  []string          `json:"responseRemove,omitempty"`
-	BodyPattern     string            `json:"bodyPattern,omitempty"`
-	BodyReplacement string            `json:"bodyReplacement,omitempty"`
-	MockBody        string            `json:"mockBody,omitempty"`
+	ID                 string            `json:"id"`
+	Name               string            `json:"name"`
+	GroupID            string            `json:"groupId,omitempty"`
+	MatchMode          string            `json:"matchMode,omitempty"` // prefix | regex (默认空等同 regex 兼容存量)
+	Enabled            bool              `json:"enabled"`
+	Type               string            `json:"type"` // forward | redirect | reject | header | mock | body
+	URLRegex           string            `json:"urlRegex"`
+	Methods            []string          `json:"methods,omitempty"`
+	Priority           int               `json:"priority,omitempty"`
+	Status             int               `json:"status,omitempty"`
+	Target             string            `json:"target,omitempty"`
+	InsecureSkipVerify bool              `json:"insecureSkipVerify,omitempty"`
+	RequestSet         map[string]string `json:"requestSet,omitempty"`
+	RequestRemove      []string          `json:"requestRemove,omitempty"`
+	ResponseSet        map[string]string `json:"responseSet,omitempty"`
+	ResponseRemove     []string          `json:"responseRemove,omitempty"`
+	BodyPattern        string            `json:"bodyPattern,omitempty"`
+	BodyReplacement    string            `json:"bodyReplacement,omitempty"`
+	MockBody           string            `json:"mockBody,omitempty"`
 }
 
 func normalizeRewriteRule(r RewriteRule) RewriteRule {
 	out := r
 	out.ID = strings.TrimSpace(out.ID)
 	out.Name = strings.TrimSpace(out.Name)
+	out.GroupID = strings.TrimSpace(out.GroupID)
+	out.MatchMode = strings.ToLower(strings.TrimSpace(out.MatchMode))
 	out.Type = strings.ToLower(strings.TrimSpace(out.Type))
 	out.URLRegex = strings.TrimSpace(out.URLRegex)
 	out.Target = strings.TrimSpace(out.Target)
@@ -62,14 +68,29 @@ func ValidateRewriteRule(r RewriteRule) error {
 	if norm.ID == "" {
 		return fmt.Errorf("rewrite id is required: %w", ErrInvalidConfig)
 	}
+	if norm.MatchMode != "" && norm.MatchMode != "prefix" && norm.MatchMode != "regex" {
+		return fmt.Errorf("rewrite %q invalid match_mode %q: %w", norm.ID, norm.MatchMode, ErrInvalidConfig)
+	}
 	if norm.URLRegex == "" {
 		return fmt.Errorf("rewrite %q url_regex is required: %w", norm.ID, ErrInvalidConfig)
 	}
-	if _, err := regexp.Compile(norm.URLRegex); err != nil {
-		return fmt.Errorf("invalid url_regex %q: %w", norm.URLRegex, ErrInvalidConfig)
+	if norm.MatchMode == "prefix" {
+		u, err := url.Parse(norm.URLRegex)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("prefix rewrite %q url must be a valid http(s) URL with host: %w", norm.ID, ErrInvalidConfig)
+		}
+	} else {
+		if _, err := regexp.Compile(norm.URLRegex); err != nil {
+			return fmt.Errorf("invalid url_regex %q: %w", norm.URLRegex, ErrInvalidConfig)
+		}
 	}
 
 	switch norm.Type {
+	case "forward":
+		u, err := url.Parse(norm.Target)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("forward rule %q target must be a valid http(s) URL with host: %w", norm.ID, ErrInvalidConfig)
+		}
 	case "redirect":
 		if norm.Target == "" {
 			return fmt.Errorf("redirect rule %q requires target: %w", norm.ID, ErrInvalidConfig)
