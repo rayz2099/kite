@@ -139,6 +139,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
+          APP_VERSION: ${{ needs.frontend.outputs.app_version }}
         run: |
           set -euo pipefail
           EXT=""
@@ -150,7 +151,7 @@ jobs:
 
           GOEXPERIMENT=nojsonv2 go build \
             -trimpath \
-            -ldflags="-s -w ${SINGBOX_LDFLAGS}" \
+            -ldflags="-s -w -X main.defaultHelperVersion=${APP_VERSION} ${SINGBOX_LDFLAGS}" \
             -tags "${SINGBOX_TAGS}" \
             -o "build/kite-helper${EXT}" \
             ./cmd/kite-helper
@@ -158,10 +159,10 @@ jobs:
           cp "build/kite-helper${EXT}" "resources/${GOOS}-${GOARCH}/kite-helper${EXT}"
 
           if [[ "${GOOS}" == "windows" ]]; then
-            go build -trimpath -ldflags="-s -w" -o "resources/${GOOS}-${GOARCH}/kite-cli.exe" ./cmd/kite-cli
+            go build -trimpath -ldflags="-s -w -X main.cliVersion=${APP_VERSION}" -o "resources/${GOOS}-${GOARCH}/kite-cli.exe" ./cmd/kite-cli
           fi
 
-      - name: Sync mygo.json version with release version
+      - name: Sync release version into mygo.json and cmd/kite
         shell: bash
         env:
           VERSION: ${{ needs.frontend.outputs.version }}
@@ -170,6 +171,8 @@ jobs:
           APP_VERSION="${VERSION#v}"
           jq --arg v "${APP_VERSION}" '.version = $v' mygo.json > mygo.json.tmp
           mv mygo.json.tmp mygo.json
+          sed -i -E "s|^var appVersion = \".*\"$|var appVersion = \"${APP_VERSION}\"|" cmd/kite/main.go
+          grep -q "^var appVersion = \"${APP_VERSION}\"$" cmd/kite/main.go
 
       - name: Package native installer via mygo
         shell: bash
