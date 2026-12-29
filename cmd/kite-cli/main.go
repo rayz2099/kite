@@ -7,7 +7,7 @@ import (
 	"github.com/rayz2099/kite/internal/cli"
 )
 
-var cliVersion = "0.0.18"
+var cliVersion = "0.0.19"
 
 func main() {
 	if err := cli.Execute(os.Args[1:], cli.Options{Version: cliVersion}); err != nil {

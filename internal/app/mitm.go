@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -318,6 +319,115 @@ func (s *KiteService) ExportMITMCACertPEM(_ context.Context) (string, error) {
 		return "", fmt.Errorf("read mitm ca pem: %w", err)
 	}
 	return string(pemBytes), nil
+}
+
+// MITMCAExportResult 封装按格式导出的 Root CA 或 Android 接入产物字节与建议文件名。
+type MITMCAExportResult struct {
+	Format   string `json:"format"`
+	Filename string `json:"filename"`
+	Data     []byte `json:"data"`
+}
+
+// ExportMITMCACert 按指定格式导出 Root CA 或 Android 接入产物，返回内容字节与建议文件名。
+func (s *KiteService) ExportMITMCACert(_ context.Context, format string) (MITMCAExportResult, error) {
+	if err := s.mitmCA.Ensure(); err != nil {
+		return MITMCAExportResult{}, fmt.Errorf("ensure mitm ca: %w", err)
+	}
+	norm := strings.ToLower(strings.TrimSpace(format))
+	if norm == "" {
+		norm = "pem"
+	}
+	switch norm {
+	case "pem":
+		data, err := s.mitmCA.CertPEM()
+		if err != nil {
+			return MITMCAExportResult{}, fmt.Errorf("read mitm ca pem: %w", err)
+		}
+		return MITMCAExportResult{Format: norm, Filename: "kite-ca.pem", Data: data}, nil
+	case "der", "crt":
+		data, err := s.mitmCA.CertDER()
+		if err != nil {
+			return MITMCAExportResult{}, fmt.Errorf("read mitm ca der: %w", err)
+		}
+		return MITMCAExportResult{Format: norm, Filename: "kite-ca.crt", Data: data}, nil
+	case "android-sys":
+		pemBytes, err := s.mitmCA.CertPEM()
+		if err != nil {
+			return MITMCAExportResult{}, fmt.Errorf("read mitm ca pem: %w", err)
+		}
+		hash, err := s.mitmCA.AndroidSystemHash()
+		if err != nil {
+			return MITMCAExportResult{}, err
+		}
+		return MITMCAExportResult{Format: norm, Filename: hash + ".0", Data: pemBytes}, nil
+	case "android-nsc":
+		return MITMCAExportResult{Format: norm, Filename: "network_security_config.xml", Data: mitm.BuildAndroidNetworkSecurityConfig()}, nil
+	case "magisk-zip":
+		pemBytes, err := s.mitmCA.CertPEM()
+		if err != nil {
+			return MITMCAExportResult{}, fmt.Errorf("read mitm ca pem: %w", err)
+		}
+		hash, err := s.mitmCA.AndroidSystemHash()
+		if err != nil {
+			return MITMCAExportResult{}, err
+		}
+		data, err := mitm.BuildAndroidMagiskModuleZip(pemBytes, hash)
+		if err != nil {
+			return MITMCAExportResult{}, err
+		}
+		return MITMCAExportResult{Format: norm, Filename: "kite-root-ca-magisk.zip", Data: data}, nil
+	default:
+		return MITMCAExportResult{}, fmt.Errorf("unsupported ca export format %q (want pem|der|android-sys|android-nsc|magisk-zip): %w", format, ErrInvalidConfig)
+	}
+}
+
+// ListAndroidMITMDevices 扫描当前 ADB 连接的 Android 设备及其代理/系统 CA 状态。
+func (s *KiteService) ListAndroidMITMDevices(ctx context.Context) ([]mitm.AndroidDevice, error) {
+	if err := s.mitmCA.Ensure(); err != nil {
+		return nil, fmt.Errorf("ensure mitm ca: %w", err)
+	}
+	return mitm.ListAndroidDevices(ctx, s.mitmCA)
+}
+
+// SetupAndroidMITM 自动填充当前 Kite 监听端口与局域网 IP 后，通过 ADB 配置代理与系统 CA 注入。
+func (s *KiteService) SetupAndroidMITM(ctx context.Context, opts mitm.AndroidSetupOptions) (mitm.AndroidSetupResult, error) {
+	if err := s.mitmCA.Ensure(); err != nil {
+		return mitm.AndroidSetupResult{}, fmt.Errorf("ensure mitm ca: %w", err)
+	}
+	if opts.ProxyPort <= 0 {
+		st, err := s.store.State()
+		if err != nil {
+			return mitm.AndroidSetupResult{}, fmt.Errorf("read profile state: %w", err)
+		}
+		opts.ProxyPort = cmp.Or(st.MixedPort, profile.DefaultMixedPort)
+	}
+	if strings.EqualFold(strings.TrimSpace(opts.Mode), "lan") && strings.TrimSpace(opts.ProxyHost) == "" {
+		lanIPs := mitm.DetectLANIPs()
+		if len(lanIPs) == 0 {
+			return mitm.AndroidSetupResult{}, fmt.Errorf("no LAN IPv4 address detected for lan mode: %w", ErrInvalidConfig)
+		}
+		opts.ProxyHost = lanIPs[0]
+	}
+	return mitm.SetupAndroidDevice(ctx, s.mitmCA, opts)
+}
+
+// CleanupAndroidMITM 清除目标 Android 设备的全局代理与 Kite 建立的 adb reverse 映射。
+func (s *KiteService) CleanupAndroidMITM(ctx context.Context, serial string) error {
+	st, err := s.store.State()
+	if err != nil {
+		return fmt.Errorf("read profile state: %w", err)
+	}
+	proxyPort := cmp.Or(st.MixedPort, profile.DefaultMixedPort)
+	return mitm.CleanupAndroidDevice(ctx, serial, proxyPort)
+}
+
+// PatchAndroidMITMAPK 反编译指定 Android APK、注入信任 Kite Root CA 的网络安全配置并用 Kite 调试密钥重签名。
+func (s *KiteService) PatchAndroidMITMAPK(ctx context.Context, opts mitm.AndroidPatchAPKOptions) (mitm.AndroidPatchAPKResult, error) {
+	if err := s.mitmCA.Ensure(); err != nil {
+		return mitm.AndroidPatchAPKResult{}, fmt.Errorf("ensure mitm ca: %w", err)
+	}
+	keystorePath := filepath.Join(filepath.Dir(s.mitmCA.CertPath()), "android-debug.jks")
+	return mitm.PatchAndroidAPK(ctx, s.mitmCA, keystorePath, opts)
 }
 
 // StartMITMOnboarding 启动局域网证书引导 HTTP 服务并返回二维码接入 URL 与代理端口提示。

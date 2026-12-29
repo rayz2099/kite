@@ -1,6 +1,7 @@
 package mitm
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -9,6 +10,9 @@ import (
 	"encoding/pem"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +56,48 @@ func TestCAManagerSubjectKeyIDAndMobileConfig(t *testing.T) {
 	mc := string(BuildIOSMobileConfig(block.Bytes))
 	if !strings.Contains(mc, "com.apple.security.root") || !strings.Contains(mc, "Kite Root CA") {
 		t.Fatalf("invalid mobileconfig payload: %s", mc)
+	}
+
+	hash, err := ca.AndroidSystemHash()
+	if err != nil || len(hash) != 8 {
+		t.Fatalf("unexpected AndroidSystemHash: %q err=%v", hash, err)
+	}
+	if opensslBin, lookErr := exec.LookPath("openssl"); lookErr == nil {
+		certFile := filepath.Join(t.TempDir(), "ca.pem")
+		if err := os.WriteFile(certFile, pemBytes, 0o600); err != nil {
+			t.Fatalf("write temp cert: %v", err)
+		}
+		out, err := exec.Command(opensslBin, "x509", "-inform", "PEM", "-subject_hash_old", "-noout", "-in", certFile).Output()
+		if err != nil {
+			t.Fatalf("openssl subject_hash_old: %v", err)
+		}
+		want := strings.TrimSpace(string(out))
+		if hash != want {
+			t.Fatalf("AndroidSystemHash() = %q, openssl = %q", hash, want)
+		}
+	}
+
+	nsc := string(BuildAndroidNetworkSecurityConfig())
+	if !strings.Contains(nsc, `<certificates src="user" />`) {
+		t.Fatalf("invalid network_security_config.xml: %s", nsc)
+	}
+
+	zipBytes, err := BuildAndroidMagiskModuleZip(pemBytes, hash)
+	if err != nil {
+		t.Fatalf("BuildAndroidMagiskModuleZip: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		t.Fatalf("open magisk zip: %v", err)
+	}
+	found := map[string]bool{}
+	for _, f := range zr.File {
+		found[f.Name] = true
+	}
+	for _, want := range []string{"module.prop", "post-fs-data.sh", "system/etc/security/cacerts/" + hash + ".0"} {
+		if !found[want] {
+			t.Fatalf("magisk zip missing %q (got %v)", want, found)
+		}
 	}
 }
 
@@ -242,6 +288,40 @@ func TestOnboardingServerServesCertAndMobileConfig(t *testing.T) {
 	_ = mcResp.Body.Close()
 	if mcResp.StatusCode != http.StatusOK || !strings.Contains(string(mcBytes), "com.apple.security.root") {
 		t.Fatalf("unexpected mobileconfig response: status=%d", mcResp.StatusCode)
+	}
+
+	if info.AndroidHash == "" || info.AndroidSysCertURL == "" || info.AndroidNSCURL == "" || info.AndroidMagiskURL == "" {
+		t.Fatalf("expected android onboarding fields to be populated: %+v", info)
+	}
+
+	sysResp, err := http.Get(info.AndroidSysCertURL)
+	if err != nil {
+		t.Fatalf("GET android sys cert: %v", err)
+	}
+	sysBytes, _ := io.ReadAll(sysResp.Body)
+	_ = sysResp.Body.Close()
+	if sysResp.StatusCode != http.StatusOK || !strings.Contains(string(sysBytes), "BEGIN CERTIFICATE") {
+		t.Fatalf("unexpected android sys cert response: status=%d", sysResp.StatusCode)
+	}
+
+	nscResp, err := http.Get(info.AndroidNSCURL)
+	if err != nil {
+		t.Fatalf("GET android nsc: %v", err)
+	}
+	nscBytes, _ := io.ReadAll(nscResp.Body)
+	_ = nscResp.Body.Close()
+	if nscResp.StatusCode != http.StatusOK || !strings.Contains(string(nscBytes), "network-security-config") {
+		t.Fatalf("unexpected android nsc response: status=%d", nscResp.StatusCode)
+	}
+
+	magiskResp, err := http.Get(info.AndroidMagiskURL)
+	if err != nil {
+		t.Fatalf("GET android magisk zip: %v", err)
+	}
+	magiskBytes, _ := io.ReadAll(magiskResp.Body)
+	_ = magiskResp.Body.Close()
+	if magiskResp.StatusCode != http.StatusOK || len(magiskBytes) < 100 {
+		t.Fatalf("unexpected android magisk response: status=%d len=%d", magiskResp.StatusCode, len(magiskBytes))
 	}
 }
 

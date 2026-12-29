@@ -576,6 +576,7 @@ export function DecryptPage({
                 <div className="space-y-0.5 border-t border-[var(--glass-divider)] pt-1.5 text-[11px] text-[var(--text-muted)]">
                   <div>{t("capture.iosGuide")}</div>
                   <div>{t("capture.androidGuide")}</div>
+                  <div className="text-[10.5px] opacity-85">{t("capture.androidNote")}</div>
                 </div>
               </div>
             </div>

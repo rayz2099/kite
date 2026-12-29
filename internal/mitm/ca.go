@@ -1,8 +1,11 @@
 package mitm
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/md5"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -10,6 +13,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
@@ -126,6 +130,110 @@ func (m *CAManager) FingerprintSHA256() (string, error) {
 	}
 	sum := sha256.Sum256(der)
 	return strings.ToUpper(hex.EncodeToString(sum[:])), nil
+}
+
+// AndroidSystemHash 计算当前 Root CA 对应的 OpenSSL subject_hash_old，用于命名系统证书 <hash>.0。
+func (m *CAManager) AndroidSystemHash() (string, error) {
+	der, err := m.CertDER()
+	if err != nil {
+		return "", err
+	}
+	return AndroidSubjectHashOld(der)
+}
+
+// AndroidSubjectHashOld 纯 Go 复现 OpenSSL `-subject_hash_old`（对 DER Subject 取 MD5 前 4 字节小端），
+// 以免系统 CA 导出强依赖外部 openssl 二进制。
+func AndroidSubjectHashOld(certDER []byte) (string, error) {
+	cert, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		return "", fmt.Errorf("parse cert for android hash: %w", err)
+	}
+	sum := md5.Sum(cert.RawSubject)
+	h := binary.LittleEndian.Uint32(sum[:4])
+	return fmt.Sprintf("%08x", h), nil
+}
+
+// BuildAndroidNetworkSecurityConfig 生成信任系统与用户 CA 的网络安全配置片段，供自有调试/测试包使用。
+func BuildAndroidNetworkSecurityConfig() []byte {
+	return []byte(`<?xml version="1.0" encoding="utf-8"?>
+<!-- Kite HTTPS capture config for debug/testing builds only. Do not enable user CAs in production release builds. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+      <certificates src="user" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>
+`)
+}
+
+// BuildAndroidMagiskModuleZip 构建兼容 Android 14+ Conscrypt APEX 的 Magisk/KernelSU 模块 ZIP，
+// 让已 Root 设备可持久化安装 Kite Root CA 而无需直接修改只读系统分区。
+func BuildAndroidMagiskModuleZip(certPEM []byte, hash string) ([]byte, error) {
+	if len(bytes.TrimSpace(certPEM)) == 0 {
+		return nil, fmt.Errorf("empty cert pem for magisk module: %w", ErrInvalidConfig)
+	}
+	trimmedHash := strings.TrimSpace(hash)
+	if trimmedHash == "" {
+		return nil, fmt.Errorf("empty android subject hash for magisk module: %w", ErrInvalidConfig)
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+
+	moduleProp := []byte(`id=kite-root-ca
+name=Kite Root CA
+version=v1
+versionCode=1
+author=Kite
+description=Install Kite Root CA into Android system trust store (supports Android 14+ APEX).
+`)
+	postFSData := []byte(`#!/system/bin/sh
+MODDIR=${0%/*}
+
+if [ -d /apex/com.android.conscrypt/cacerts ]; then
+  TMPDIR=/dev/kite-apex-cacerts
+  rm -rf "$TMPDIR"
+  mkdir -p "$TMPDIR"
+  mount -t tmpfs tmpfs "$TMPDIR"
+  cp -f /apex/com.android.conscrypt/cacerts/* "$TMPDIR"/
+  cp -f "$MODDIR"/system/etc/security/cacerts/* "$TMPDIR"/
+  chown root:root "$TMPDIR"/*
+  chmod 644 "$TMPDIR"/*
+  chcon u:object_r:system_file:s0 "$TMPDIR"/* 2>/dev/null || true
+  mount --bind "$TMPDIR" /apex/com.android.conscrypt/cacerts
+fi
+`)
+
+	entries := []struct {
+		name string
+		mode os.FileMode
+		data []byte
+	}{
+		{name: "module.prop", mode: 0o644, data: moduleProp},
+		{name: "system/etc/security/cacerts/" + trimmedHash + ".0", mode: 0o644, data: certPEM},
+		{name: "post-fs-data.sh", mode: 0o755, data: postFSData},
+	}
+
+	for _, e := range entries {
+		hdr := &zip.FileHeader{
+			Name:   e.name,
+			Method: zip.Deflate,
+		}
+		hdr.SetMode(e.mode)
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			return nil, fmt.Errorf("create magisk zip entry %s: %w", e.name, err)
+		}
+		if _, err := w.Write(e.data); err != nil {
+			return nil, fmt.Errorf("write magisk zip entry %s: %w", e.name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, fmt.Errorf("close magisk zip: %w", err)
+	}
+	return buf.Bytes(), nil
 }
 
 // BuildIOSMobileConfig 生成可直接经 iOS Safari 下载安装的描述文件（.mobileconfig）。

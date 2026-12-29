@@ -33,7 +33,7 @@ const (
 	minHeight    = 560
 )
 
-var appVersion = "0.0.18"
+var appVersion = "0.0.19"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {

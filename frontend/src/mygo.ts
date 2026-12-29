@@ -40,6 +40,65 @@ export interface AgentStatus {
   skillTargets: SkillTarget[];
 }
 
+/** AndroidDevice 描述已连接 ADB 设备的能力探测结果与当前代理/系统 CA 状态。 */
+export interface AndroidDevice {
+  serial: string;
+  state: string;
+  model?: string;
+  device?: string;
+  product?: string;
+  sdkInt?: number;
+  isEmulator: boolean;
+  proxy?: string;
+  /** "none" | "adbd" | "su" */
+  rootMode: string;
+  systemCaInstalled: boolean;
+  certFilename?: string;
+}
+
+/** AndroidPatchAPKOptions 定义对第三方 APK 注入 Kite Root CA 与网络安全配置并重签名的参数。 */
+export interface AndroidPatchAPKOptions {
+  serial?: string;
+  package?: string;
+  apkPath?: string;
+  outputPath?: string;
+  install: boolean;
+  keepWorkDir?: boolean;
+}
+
+/** AndroidPatchAPKResult 汇总 APK 重打包、签名与可选安装的结果。 */
+export interface AndroidPatchAPKResult {
+  package?: string;
+  inputApk: string;
+  outputApk: string;
+  splitCount: number;
+  installed: boolean;
+  certEmbedded: boolean;
+  notes?: string[];
+}
+
+/** AndroidSetupOptions 定义通过 ADB 一键配置 Android 代理与系统 CA 注入的参数。 */
+export interface AndroidSetupOptions {
+  serial?: string;
+  /** "usb" | "lan" */
+  mode?: string;
+  proxyHost?: string;
+  proxyPort: number;
+  injectSystemCa: boolean;
+}
+
+/** AndroidSetupResult 汇总 Android 代理设置与系统 CA 注入结果及后续建议。 */
+export interface AndroidSetupResult {
+  device: AndroidDevice;
+  mode: string;
+  proxyAddress: string;
+  reverseActive: boolean;
+  systemCaInjected: boolean;
+  /** "already_installed" | "tmpfs_apex" | "tmpfs_system" | "skipped_no_root" | "disabled" */
+  systemCaMethod: string;
+  notes?: string[];
+}
+
 /** AppState 聚合客户端首屏与全局刷新所需的全部状态快照。 */
 export interface AppState {
   version: string;
@@ -224,6 +283,18 @@ export interface EntrySummary {
   warning?: string;
 }
 
+/**
+ * Group 描述一个可整体启停的联调场景分组（如“堆糖 App -> wale + t123”），
+ * 开启时自动从组内已启用的重写/转发规则推导解密域名，并可附加额外域名。
+ */
+export interface Group {
+  id: string;
+  name: string;
+  enabled: boolean;
+  domains?: string[];
+  domainSuffix?: string[];
+}
+
 /** GroupCount 表示左侧树状分组中的单个节点计数。 */
 export interface GroupCount {
   name: string;
@@ -256,13 +327,11 @@ export interface ItemStatus {
 /** MCPServer 实现无外部依赖的标准 Model Context Protocol JSON-RPC 2.0 服务端，同时驱动 stdio 与本地 HTTP 传输。 */
 export interface MCPServer {}
 
-/** Group 描述一个可整体启停的联调场景分组，开启时自动推导组内规则域名并加入 MITM Scope。 */
-export interface Group {
-  id: string;
-  name: string;
-  enabled: boolean;
-  domains?: string[];
-  domainSuffix?: string[];
+/** MITMCAExportResult 封装按格式导出的 Root CA 或 Android 接入产物字节与建议文件名。 */
+export interface MITMCAExportResult {
+  format: string;
+  filename: string;
+  data: string;
 }
 
 /** MITMStatus 聚合本地持久化抓包配置、Root CA 信任状态、运行中 Core 引擎状态与移动端引导服务信息。 */
@@ -288,6 +357,10 @@ export interface OnboardingInfo {
   url: string;
   certUrl: string;
   mobileConfigUrl: string;
+  androidHash?: string;
+  androidSysCertUrl?: string;
+  androidNscUrl?: string;
+  androidMagiskUrl?: string;
   proxyHost: string;
   proxyPort: number;
   lanIps: string[];
@@ -317,7 +390,7 @@ export interface RewriteRule {
   id: string;
   name: string;
   groupId?: string;
-  /** prefix | regex */
+  /** prefix | regex (默认空等同 regex 兼容存量) */
   matchMode?: string;
   enabled: boolean;
   /** forward | redirect | reject | header | mock | body */
@@ -525,7 +598,7 @@ export const KiteService = {
   addMITMGroup(group: Group): Promise<MITMStatus> {
     return call("KiteService.AddMITMGroup", group);
   },
-  /** AddMITMRewrite 新增并持久化一条 HTTP 重写规则；Core 运行中时若已启用则同步热生效。 */
+  /** AddMITMRewrite 新增并持久化一条 HTTP 重写规则；Core 运行中时同步生效范围与规则。 */
   addMITMRewrite(rule: RewriteRule): Promise<MITMStatus> {
     return call("KiteService.AddMITMRewrite", rule);
   },
@@ -545,6 +618,10 @@ export const KiteService = {
   checkUpdate(useProxy: boolean): Promise<UpdateInfo> {
     return call("KiteService.CheckUpdate", useProxy);
   },
+  /** CleanupAndroidMITM 清除目标 Android 设备的全局代理与 Kite 建立的 adb reverse 映射。 */
+  cleanupAndroidMITM(serial: string): Promise<void> {
+    return call("KiteService.CleanupAndroidMITM", serial);
+  },
   /** ClearMITMCaptures 清空运行中 Core 的内存抓包缓冲区。 */
   clearMITMCaptures(): Promise<void> {
     return call("KiteService.ClearMITMCaptures");
@@ -560,6 +637,10 @@ export const KiteService = {
   /** DeleteSubscription 删除订阅源及其关联的 Draft/Applied 配置。 */
   deleteSubscription(id: string): Promise<void> {
     return call("KiteService.DeleteSubscription", id);
+  },
+  /** ExportMITMCACert 按指定格式导出 Root CA 或 Android 接入产物，返回内容字节与建议文件名。 */
+  exportMITMCACert(format: string): Promise<MITMCAExportResult> {
+    return call("KiteService.ExportMITMCACert", format);
   },
   /** ExportMITMCACertPEM 返回 Root CA 的 PEM 编码证书文本，供手动分发或备份使用。 */
   exportMITMCACertPEM(): Promise<string> {
@@ -629,6 +710,10 @@ export const KiteService = {
   installUpdate(useProxy: boolean): Promise<void> {
     return call("KiteService.InstallUpdate", useProxy);
   },
+  /** ListAndroidMITMDevices 扫描当前 ADB 连接的 Android 设备及其代理/系统 CA 状态。 */
+  listAndroidMITMDevices(): Promise<AndroidDevice[]> {
+    return call("KiteService.ListAndroidMITMDevices");
+  },
   /** ListMITMCaptures 查询运行中 Core 内存抓包摘要与三栏树统计（进程 / 设备 IP / 域名）。 */
   listMITMCaptures(filter: CaptureFilter): Promise<CaptureListResult> {
     return call("KiteService.ListMITMCaptures", filter);
@@ -657,6 +742,10 @@ export const KiteService = {
   openReleaseURL(rawURL: string): Promise<void> {
     return call("KiteService.OpenReleaseURL", rawURL);
   },
+  /** PatchAndroidMITMAPK 反编译指定 Android APK、注入信任 Kite Root CA 的网络安全配置并用 Kite 调试密钥重签名。 */
+  patchAndroidMITMAPK(opts: AndroidPatchAPKOptions): Promise<AndroidPatchAPKResult> {
+    return call("KiteService.PatchAndroidMITMAPK", opts);
+  },
   /** PickSubscriptionFile 打开原生文件选择对话框，供前端选取本地订阅或原生 sing-box 配置文件。 */
   pickSubscriptionFile(): Promise<string> {
     return call("KiteService.PickSubscriptionFile");
@@ -673,7 +762,7 @@ export const KiteService = {
   refreshSubscription(id: string, useProxy: boolean): Promise<SubscriptionItem> {
     return call("KiteService.RefreshSubscription", id, useProxy);
   },
-  /** RemoveMITMGroup 移除指定分组（子规则归入默认未分组）并热同步运行中的 Core。 */
+  /** RemoveMITMGroup 移除指定分组（停用分组下的子规则同步关闭）并热同步运行中的 Core。 */
   removeMITMGroup(id: string): Promise<MITMStatus> {
     return call("KiteService.RemoveMITMGroup", id);
   },
@@ -736,6 +825,10 @@ export const KiteService = {
   /** SetTUNEnabled 切换 TUN 虚拟网卡开关；若有激活 Profile，会基于完整 canonical Applied 派生运行时配置并经 Helper 校验后热重载或启动 Core。 */
   setTUNEnabled(enabled: boolean): Promise<CoreStatus> {
     return call("KiteService.SetTUNEnabled", enabled);
+  },
+  /** SetupAndroidMITM 自动填充当前 Kite 监听端口与局域网 IP 后，通过 ADB 配置代理与系统 CA 注入。 */
+  setupAndroidMITM(opts: AndroidSetupOptions): Promise<AndroidSetupResult> {
+    return call("KiteService.SetupAndroidMITM", opts);
   },
   /** StartAgentHTTPAuto 在桌面端就绪后按持久化开关自动启动本地 127.0.0.1 HTTP MCP 服务（CLI 进程不调用）。 */
   startAgentHTTPAuto(): Promise<void> {
@@ -805,7 +898,7 @@ export const KiteService = {
   updateMITMGroup(group: Group): Promise<MITMStatus> {
     return call("KiteService.UpdateMITMGroup", group);
   },
-  /** UpdateMITMRewrite 校验并更新现有 HTTP 重写规则；Core 运行中时同步热更新或卸载。 */
+  /** UpdateMITMRewrite 校验并更新现有 HTTP 重写规则；Core 运行中时同步热更新。 */
   updateMITMRewrite(rule: RewriteRule): Promise<MITMStatus> {
     return call("KiteService.UpdateMITMRewrite", rule);
   },

@@ -67,7 +67,7 @@ type RouteDiagResult struct {
 
 // ActivitySummary 描述当前代理实时速率、活跃连接数与聚合流量统计。
 type ActivitySummary struct {
-	Running           bool `json:"running"`
+	Running           bool  `json:"running"`
 	UploadRate        int64 `json:"uploadRate"`
 	DownloadRate      int64 `json:"downloadRate"`
 	TotalUpload       int64 `json:"totalUpload"`
@@ -115,4 +115,9 @@ type Backend interface {
 
 	StartMITMOnboarding(ctx context.Context) (mitm.OnboardingInfo, error)
 	StopMITMOnboarding(ctx context.Context) error
+
+	ListAndroidMITMDevices(ctx context.Context) ([]mitm.AndroidDevice, error)
+	SetupAndroidMITM(ctx context.Context, opts mitm.AndroidSetupOptions) (mitm.AndroidSetupResult, error)
+	CleanupAndroidMITM(ctx context.Context, serial string) error
+	PatchAndroidMITMAPK(ctx context.Context, opts mitm.AndroidPatchAPKOptions) (mitm.AndroidPatchAPKResult, error)
 }

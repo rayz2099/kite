@@ -27,6 +27,7 @@ func newMITMCmd(rt *cliRuntime) *cobra.Command {
 		newMITMPauseCmd(rt),
 		newMITMResumeCmd(rt),
 		newMITMCACmd(rt),
+		newMITMAndroidCmd(rt),
 		newMITMScopeCmd(rt),
 		newMITMGroupCmd(rt),
 		newMITMRewriteCmd(rt),
@@ -200,22 +201,7 @@ func newMITMCACmd(rt *cliRuntime) *cobra.Command {
 				})
 			},
 		},
-		&cobra.Command{
-			Use:   "export",
-			Short: "Print PEM-encoded Root CA certificate to stdout",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				svc, err := rt.service()
-				if err != nil {
-					return err
-				}
-				pemText, err := svc.ExportMITMCACertPEM(defaultContext(cmd))
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprint(cmd.OutOrStdout(), pemText)
-				return err
-			},
-		},
+		newMITMCAExportCmd(rt),
 		&cobra.Command{
 			Use:   "serve",
 			Short: "Serve the Root CA and iOS .mobileconfig over LAN until Ctrl+C",
@@ -256,6 +242,246 @@ func newMITMCACmd(rt *cliRuntime) *cobra.Command {
 		},
 	)
 	return ca
+}
+
+func newMITMCAExportCmd(rt *cliRuntime) *cobra.Command {
+	var (
+		format  string
+		outPath string
+	)
+	cmd := &cobra.Command{
+		Use:   "export",
+		Short: "Export Root CA or Android onboarding artifacts (pem|der|android-sys|android-nsc|magisk-zip)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			res, err := svc.ExportMITMCACert(defaultContext(cmd), format)
+			if err != nil {
+				return err
+			}
+			if trimmed := strings.TrimSpace(outPath); trimmed != "" {
+				if err := os.WriteFile(trimmed, res.Data, 0o644); err != nil {
+					return fmt.Errorf("write %s: %w", trimmed, err)
+				}
+				p, err := rt.printer()
+				if err != nil {
+					return err
+				}
+				if p.isJSON() {
+					return p.printJSON(map[string]any{
+						"format":   res.Format,
+						"filename": res.Filename,
+						"path":     trimmed,
+						"bytes":    len(res.Data),
+					})
+				}
+				return p.printKV([][2]string{
+					{"Format", res.Format},
+					{"Suggested Name", res.Filename},
+					{"Output Path", trimmed},
+					{"Bytes", strconv.Itoa(len(res.Data))},
+				})
+			}
+			_, err = cmd.OutOrStdout().Write(res.Data)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&format, "format", "pem", "Export format: pem, der, android-sys, android-nsc, or magisk-zip")
+	cmd.Flags().StringVarP(&outPath, "output", "o", "", "Write output to file path instead of stdout")
+	return cmd
+}
+
+func newMITMAndroidCmd(rt *cliRuntime) *cobra.Command {
+	ac := &cobra.Command{
+		Use:   "android",
+		Short: "Configure ADB-connected Android devices for Kite MITM capture",
+	}
+	ac.AddCommand(
+		&cobra.Command{
+			Use:   "status",
+			Short: "List connected ADB Android devices and inspect proxy/CA capabilities",
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				p, err := rt.printer()
+				if err != nil {
+					return err
+				}
+				svc, err := rt.service()
+				if err != nil {
+					return err
+				}
+				devices, err := svc.ListAndroidMITMDevices(defaultContext(cmd))
+				if err != nil {
+					return err
+				}
+				if p.isJSON() {
+					return p.printJSON(devices)
+				}
+				rows := make([][]string, 0, len(devices))
+				for _, d := range devices {
+					rows = append(rows, []string{
+						d.Serial,
+						d.State,
+						d.Model,
+						strconv.Itoa(d.SDKInt),
+						boolWord(d.IsEmulator),
+						d.RootMode,
+						boolWord(d.SystemCAInstalled),
+						d.Proxy,
+					})
+				}
+				return p.printTable([]string{"SERIAL", "STATE", "MODEL", "SDK", "EMU", "ROOT", "SYS CA", "PROXY"}, rows)
+			},
+		},
+		newMITMAndroidSetupCmd(rt),
+		newMITMAndroidCleanupCmd(rt),
+		newMITMAndroidPatchAPKCmd(rt),
+	)
+	return ac
+}
+
+func newMITMAndroidSetupCmd(rt *cliRuntime) *cobra.Command {
+	var (
+		serial     string
+		mode       string
+		noInjectCA bool
+	)
+	cmd := &cobra.Command{
+		Use:   "setup",
+		Short: "Configure USB reverse or LAN proxy and inject system CA when root/emulator is available",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := rt.printer()
+			if err != nil {
+				return err
+			}
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			res, err := svc.SetupAndroidMITM(defaultContext(cmd), mitm.AndroidSetupOptions{
+				Serial:         serial,
+				Mode:           mode,
+				InjectSystemCA: !noInjectCA,
+			})
+			if err != nil {
+				return err
+			}
+			if p.isJSON() {
+				return p.printJSON(res)
+			}
+			pairs := [][2]string{
+				{"Device", res.Device.Serial},
+				{"Model", res.Device.Model},
+				{"SDK", strconv.Itoa(res.Device.SDKInt)},
+				{"Mode", res.Mode},
+				{"Proxy", res.ProxyAddress},
+				{"Reverse Active", boolWord(res.ReverseActive)},
+				{"System CA Injected", boolWord(res.SystemCAInjected)},
+				{"System CA Method", res.SystemCAMethod},
+			}
+			if err := p.printKV(pairs); err != nil {
+				return err
+			}
+			for _, note := range res.Notes {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Note: %s\n", note); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&serial, "serial", "", "Target ADB device serial (required when multiple devices are connected)")
+	cmd.Flags().StringVar(&mode, "mode", "usb", "Proxy mode: usb (adb reverse) or lan")
+	cmd.Flags().BoolVar(&noInjectCA, "no-inject-ca", false, "Only configure HTTP proxy without attempting system CA injection")
+	return cmd
+}
+
+func newMITMAndroidCleanupCmd(rt *cliRuntime) *cobra.Command {
+	var serial string
+	cmd := &cobra.Command{
+		Use:   "cleanup",
+		Short: "Clear global HTTP proxy and remove Kite adb reverse port mapping",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := rt.printer()
+			if err != nil {
+				return err
+			}
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			if err := svc.CleanupAndroidMITM(defaultContext(cmd), serial); err != nil {
+				return err
+			}
+			if p.isJSON() {
+				return p.printJSON(map[string]any{"cleaned": true, "serial": serial})
+			}
+			return p.printKV([][2]string{{"Cleaned", "yes"}, {"Serial", serial}})
+		},
+	}
+	cmd.Flags().StringVar(&serial, "serial", "", "Target ADB device serial (required when multiple devices are connected)")
+	return cmd
+}
+
+func newMITMAndroidPatchAPKCmd(rt *cliRuntime) *cobra.Command {
+	var (
+		serial     string
+		pkg        string
+		apkPath    string
+		outputPath string
+		install    bool
+	)
+	cmd := &cobra.Command{
+		Use:   "patch-apk",
+		Short: "Patch an APK with Kite Root CA network_security_config and re-sign with debug keystore",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := rt.printer()
+			if err != nil {
+				return err
+			}
+			svc, err := rt.service()
+			if err != nil {
+				return err
+			}
+			res, err := svc.PatchAndroidMITMAPK(defaultContext(cmd), mitm.AndroidPatchAPKOptions{
+				Serial:     serial,
+				Package:    pkg,
+				APKPath:    apkPath,
+				OutputPath: outputPath,
+				Install:    install,
+			})
+			if err != nil {
+				return err
+			}
+			if p.isJSON() {
+				return p.printJSON(res)
+			}
+			pairs := [][2]string{
+				{"Package", res.Package},
+				{"Input APK", res.InputAPK},
+				{"Output APK", res.OutputAPK},
+				{"Split APKs", strconv.Itoa(res.SplitCount)},
+				{"Cert Embedded", boolWord(res.CertEmbedded)},
+				{"Installed", boolWord(res.Installed)},
+			}
+			if err := p.printKV(pairs); err != nil {
+				return err
+			}
+			for _, note := range res.Notes {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Note: %s\n", note); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&serial, "serial", "", "Target ADB device serial (required when multiple devices are connected)")
+	cmd.Flags().StringVar(&pkg, "package", "", "Installed Android package name to pull (and replace when --install is set)")
+	cmd.Flags().StringVar(&apkPath, "apk", "", "Local APK path to patch instead of pulling from device")
+	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Output path for patched signed APK")
+	cmd.Flags().BoolVar(&install, "install", false, "Uninstall original package (if --package set) and install patched APK")
+	return cmd
 }
 
 func newMITMScopeCmd(rt *cliRuntime) *cobra.Command {
@@ -326,11 +552,11 @@ func newMITMScopeCmd(rt *cliRuntime) *cobra.Command {
 
 func newMITMScopeAddCmd(rt *cliRuntime) *cobra.Command {
 	var (
-		domains      []string
-		suffixes     []string
-		processes    []string
-		processIDs   []uint32
-		clientIPs    []string
+		domains    []string
+		suffixes   []string
+		processes  []string
+		processIDs []uint32
+		clientIPs  []string
 	)
 	cmd := &cobra.Command{
 		Use:   "add <id>",

@@ -384,6 +384,7 @@ export const zh: Messages = {
   "capture.lanIps": "局域网 IP",
   "capture.iosGuide": "iOS：扫码装 .mobileconfig → 设置已下载描述文件 → 证书信任设置开启完全信任",
   "capture.androidGuide": "Android：扫码装 .crt CA 证书 → Wi-Fi 代理填入上方地址",
+  "capture.androidNote": "Android 7+ 正式版 App 默认不信任用户 CA；自有调试包可从引导页下载 network_security_config.xml，模拟器/Root 设备可执行 kite mitm android setup 自动配置代理与系统 CA",
   "capture.configureDecrypt": "解密",
   "decrypt.title": "HTTPS 解密",
   "decrypt.subtitle": "MITM",

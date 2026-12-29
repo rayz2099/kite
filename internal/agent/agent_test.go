@@ -259,6 +259,35 @@ func (f *fakeBackend) StopMITMOnboarding(_ context.Context) error {
 	return nil
 }
 
+func (f *fakeBackend) ListAndroidMITMDevices(_ context.Context) ([]mitm.AndroidDevice, error) {
+	return []mitm.AndroidDevice{{Serial: "emulator-5554", State: "device", IsEmulator: true, SDKInt: 34, RootMode: "adbd"}}, nil
+}
+
+func (f *fakeBackend) SetupAndroidMITM(_ context.Context, opts mitm.AndroidSetupOptions) (mitm.AndroidSetupResult, error) {
+	return mitm.AndroidSetupResult{
+		Device:           mitm.AndroidDevice{Serial: opts.Serial, State: "device"},
+		Mode:             opts.Mode,
+		ProxyAddress:     "127.0.0.1:1088",
+		ReverseActive:    opts.Mode == "usb",
+		SystemCAInjected: opts.InjectSystemCA,
+		SystemCAMethod:   "tmpfs_apex",
+	}, nil
+}
+
+func (f *fakeBackend) CleanupAndroidMITM(_ context.Context, _ string) error {
+	return nil
+}
+
+func (f *fakeBackend) PatchAndroidMITMAPK(_ context.Context, opts mitm.AndroidPatchAPKOptions) (mitm.AndroidPatchAPKResult, error) {
+	return mitm.AndroidPatchAPKResult{
+		Package:      opts.Package,
+		InputAPK:     opts.APKPath,
+		OutputAPK:    "/tmp/patched.apk",
+		Installed:    opts.Install,
+		CertEmbedded: true,
+	}, nil
+}
+
 func TestConfigStoreLoadSaveRotate(t *testing.T) {
 	t.Parallel()
 
@@ -411,5 +440,31 @@ func TestSkillInstallAndUninstall(t *testing.T) {
 	}
 	if uninstalled.Installed {
 		t.Fatalf("expected uninstalled, got %+v", uninstalled)
+	}
+}
+
+func TestMCPAndroidTools(t *testing.T) {
+	t.Parallel()
+
+	backend := newFakeBackend()
+	cfg := DefaultConfig()
+	cfg.AuthToken = "tok-android"
+	srv, err := NewMCPServer(backend, func() (Config, error) { return cfg, nil })
+	if err != nil {
+		t.Fatalf("NewMCPServer() error = %v", err)
+	}
+
+	calls := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kite_mitm_android_status","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kite_mitm_android_setup","arguments":{"serial":"emulator-5554","mode":"usb","inject_ca":true}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kite_mitm_android_cleanup","arguments":{"serial":"emulator-5554"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kite_mitm_android_patch_apk","arguments":{"serial":"ph1","package":"com.example.app","install":true}}}`,
+	}
+	wants := []string{"emulator-5554", "tmpfs_apex", "cleaned", "certEmbedded"}
+	for i, req := range calls {
+		resp, ok := srv.HandleJSONRPC(context.Background(), []byte(req))
+		if !ok || !strings.Contains(string(resp), wants[i]) || strings.Contains(string(resp), `"isError":true`) {
+			t.Fatalf("call %d resp = %s, want %q", i, string(resp), wants[i])
+		}
 	}
 }

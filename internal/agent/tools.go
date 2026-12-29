@@ -562,6 +562,102 @@ func buildToolCatalog() []toolDef {
 			},
 		},
 		{
+			Name:        "kite_mitm_android_status",
+			Description: "List connected ADB Android devices along with SDK version, emulator/root capability, HTTP proxy, and Kite system CA status.",
+			InputSchema: objectSchema(map[string]any{}),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, _ json.RawMessage) (any, error) {
+				devices, err := s.backend.ListAndroidMITMDevices(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"devices": devices}, nil
+			},
+		},
+		{
+			Name:        "kite_mitm_android_setup",
+			Description: "Configure an ADB-connected Android device to route through Kite (usb reverse or lan proxy) and inject Kite Root CA into the system trust store via tmpfs overlay on emulators/rooted devices.",
+			Write:       true,
+			InputSchema: objectSchema(map[string]any{
+				"serial":    map[string]any{"type": "string"},
+				"mode":      map[string]any{"type": "string", "enum": []string{"usb", "lan"}},
+				"inject_ca": map[string]any{"type": "boolean"},
+			}),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
+				args, err := decodeArgs[struct {
+					Serial   string `json:"serial"`
+					Mode     string `json:"mode"`
+					InjectCA *bool  `json:"inject_ca"`
+				}](raw)
+				if err != nil {
+					return nil, err
+				}
+				injectCA := true
+				if args.InjectCA != nil {
+					injectCA = *args.InjectCA
+				}
+				mode := strings.TrimSpace(args.Mode)
+				if mode == "" {
+					mode = "usb"
+				}
+				return s.backend.SetupAndroidMITM(ctx, mitm.AndroidSetupOptions{
+					Serial:         args.Serial,
+					Mode:           mode,
+					InjectSystemCA: injectCA,
+				})
+			},
+		},
+		{
+			Name:        "kite_mitm_android_cleanup",
+			Description: "Clear the global HTTP proxy setting and remove any Kite adb reverse port mapping on the target Android device.",
+			Write:       true,
+			InputSchema: objectSchema(map[string]any{
+				"serial": map[string]any{"type": "string"},
+			}),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
+				args, err := decodeArgs[struct {
+					Serial string `json:"serial"`
+				}](raw)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.backend.CleanupAndroidMITM(ctx, args.Serial); err != nil {
+					return nil, err
+				}
+				return map[string]any{"cleaned": true, "serial": args.Serial}, nil
+			},
+		},
+		{
+			Name:        "kite_mitm_android_patch_apk",
+			Description: "Repackage an Android APK (pulled by package name or from local apk_path) to trust Kite Root CA via embedded network_security_config.xml, re-sign with Kite debug keystore, and optionally install it back.",
+			Write:       true,
+			InputSchema: objectSchema(map[string]any{
+				"serial":      map[string]any{"type": "string"},
+				"package":     map[string]any{"type": "string"},
+				"apk_path":    map[string]any{"type": "string"},
+				"output_path": map[string]any{"type": "string"},
+				"install":     map[string]any{"type": "boolean"},
+			}),
+			Handler: func(s *MCPServer, ctx context.Context, _ Config, raw json.RawMessage) (any, error) {
+				args, err := decodeArgs[struct {
+					Serial     string `json:"serial"`
+					Package    string `json:"package"`
+					APKPath    string `json:"apk_path"`
+					OutputPath string `json:"output_path"`
+					Install    bool   `json:"install"`
+				}](raw)
+				if err != nil {
+					return nil, err
+				}
+				return s.backend.PatchAndroidMITMAPK(ctx, mitm.AndroidPatchAPKOptions{
+					Serial:     args.Serial,
+					Package:    args.Package,
+					APKPath:    args.APKPath,
+					OutputPath: args.OutputPath,
+					Install:    args.Install,
+				})
+			},
+		},
+		{
 			Name:        "kite_mitm_scope_add",
 			Description: "Add a MITM capture scope filter (by domain, domain_suffix, process_name, or client_ip/CIDR). Empty scope list captures all decrypted traffic.",
 			Write:       true,

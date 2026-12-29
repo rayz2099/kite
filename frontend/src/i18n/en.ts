@@ -382,6 +382,7 @@ export const en = {
   "capture.lanIps": "LAN IPs",
   "capture.iosGuide": "iOS: Scan -> install .mobileconfig -> enable Certificate Trust",
   "capture.androidGuide": "Android: Scan -> install .crt CA -> set Wi-Fi proxy",
+  "capture.androidNote": "Android 7+ release apps ignore user CAs by default. Download network_security_config.xml from the page for debug apps, or run kite mitm android setup for USB proxy and emulator/root system CA injection",
   "capture.configureDecrypt": "Decrypt",
   "decrypt.title": "HTTPS Decrypt",
   "decrypt.subtitle": "MITM",

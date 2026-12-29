@@ -498,3 +498,19 @@ func (b agentBackend) StartMITMOnboarding(ctx context.Context) (mitm.OnboardingI
 func (b agentBackend) StopMITMOnboarding(ctx context.Context) error {
 	return b.svc.StopMITMOnboarding(ctx)
 }
+
+func (b agentBackend) ListAndroidMITMDevices(ctx context.Context) ([]mitm.AndroidDevice, error) {
+	return b.svc.ListAndroidMITMDevices(ctx)
+}
+
+func (b agentBackend) SetupAndroidMITM(ctx context.Context, opts mitm.AndroidSetupOptions) (mitm.AndroidSetupResult, error) {
+	return b.svc.SetupAndroidMITM(ctx, opts)
+}
+
+func (b agentBackend) CleanupAndroidMITM(ctx context.Context, serial string) error {
+	return b.svc.CleanupAndroidMITM(ctx, serial)
+}
+
+func (b agentBackend) PatchAndroidMITMAPK(ctx context.Context, opts mitm.AndroidPatchAPKOptions) (mitm.AndroidPatchAPKResult, error) {
+	return b.svc.PatchAndroidMITMAPK(ctx, opts)
+}

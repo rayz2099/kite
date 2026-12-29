@@ -13,7 +13,7 @@ Kite exposes its local proxy engine, routing diagnosis, HTTPS/HTTP/gRPC/WebSocke
 
 - **Proxy & Status**: `kite_status`, `kite_core_toggle`, `kite_mode_set` (`rule` / `global` / `direct`), `kite_allow_lan_set`, `kite_activity`
 - **Policies & Routing**: `kite_policy_groups`, `kite_policy_select`, `kite_policy_test`, `kite_rule_list`, `kite_rule_add`, `kite_rule_delete`, `kite_route_match`
-- **MITM Capture**: `kite_mitm_status`, `kite_mitm_toggle`, `kite_mitm_pause`, `kite_mitm_clear`, `kite_mitm_captures`, `kite_mitm_detail`, `kite_mitm_export_curl`, `kite_mitm_export_har`, `kite_mitm_onboarding`
+- **MITM Capture**: `kite_mitm_status`, `kite_mitm_toggle`, `kite_mitm_pause`, `kite_mitm_clear`, `kite_mitm_captures`, `kite_mitm_detail`, `kite_mitm_export_curl`, `kite_mitm_export_har`, `kite_mitm_onboarding`, `kite_mitm_android_status`, `kite_mitm_android_setup`, `kite_mitm_android_cleanup`, `kite_mitm_android_patch_apk`
 - **Scopes & HTTP Rewrite**: `kite_mitm_scope_add`, `kite_mitm_scope_remove`, `kite_mitm_rewrite_add`, `kite_mitm_rewrite_update`, `kite_mitm_rewrite_remove`, `kite_mitm_rewrite_toggle`
 
 ## 2. Standard Desktop Capture & Rewrite Loop
@@ -71,6 +71,12 @@ When asked to inspect, debug, or audit a real iOS/Android app's traffic using Pi
 6. **Sanitized Export & Tear Down**:
    - When exporting HAR (`kite_mitm_export_har`), filter strictly by exact `ids` or `domain` + `clientIp` so unrelated desktop traffic is excluded; before sharing any `.har` externally, scrub `cookies: []` and strip `Cookie`, `Set-Cookie`, `Authorization`, and token headers.
    - Disable MITM (`kite_mitm_toggle { enabled: false }`), restore `kite_mitm_pause { paused: false }`, stop onboarding if started, and call `phone_release { outcome: "done", summary: "..." }`.
+
+### Android Capture & Non-Root Limitations
+
+- **ADB Setup**: When an Android device or emulator is attached over USB, prefer `kite_mitm_android_status` followed by `kite_mitm_android_setup` (`mode: "usb"` sets up `adb reverse` without touching Wi-Fi proxy; `mode: "lan"` configures LAN Wi-Fi proxy). Call `kite_mitm_android_cleanup` when finished.
+- **Emulators & Rooted Devices**: On Android emulators (`Google APIs` image, not `Google Play`) or rooted phones, `kite_mitm_android_setup` mounts Kite Root CA into `/apex/com.android.conscrypt/cacerts` (Android 14+) or `/system/etc/security/cacerts` via temporary `tmpfs` overlay (cleared on reboot).
+- **Non-Rooted Physical Android (API 24+)**: Android 7+ release apps ignore user-installed CAs by default. If the user CA is already installed and multiple unrelated third-party apps still fail with `errorCategory: "cert_untrusted"`, **do not loop asking the user to reinstall the user CA**. Explain the Android trust boundary clearly: proxy still captures HTTP, HTTPS metadata (host/TLS status), and in-house/debug apps configured with `network_security_config.xml` (exportable via `kite mitm ca export --format android-nsc`). For unrooted third-party APK testing, you can patch and re-sign an APK via `kite_mitm_android_patch_apk` (`kite mitm android patch-apk --package <pkg> --install`, requires `apktool`, `keytool`, `zipalign`, `apksigner`), or use an Android Emulator (`Google APIs` image) with `kite mitm android setup` / an iOS device.
 
 ## 4. Safety & Policy Rules
 
