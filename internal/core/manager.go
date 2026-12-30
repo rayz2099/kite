@@ -73,7 +73,6 @@ func New(logger *slog.Logger) *Manager {
 		logger:        log,
 		probe:         osInterfaceProbe{},
 		watchInterval: defaultIfaceWatchInterval,
-		mitmBuf:       mitm.NewCaptureBuffer(mitm.DefaultCaptureCapacity),
 	}
 }
 

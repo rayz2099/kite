@@ -148,6 +148,25 @@ flowchart LR
 
 ---
 
+## Kite Router (OpenWrt / Linux Alpha)
+
+`cmd/kite-router` provides a lightweight headless daemon embedding `sing-box` for OpenWrt / Linux routers (`CGO_ENABLED=0`, zero-CGO static binary):
+
+- **Transparent proxy & offload**: `iptables` `TPROXY` attached strictly to `mangle PREROUTING -i <lanIface>` (never touches `OUTPUT`), `route.default_mark = 255` loop protection, and automatic `ipset kite_cn` hardware NAT offload when `/etc/kite/cn-ipv4.txt` is present.
+- **DNS & anti-leak**: `dnsmasq` drop-in forwarding to local `dns-in` (`:1053`), IPv4-only FakeIP (`198.18.0.0/15`), and `AAAA` suppression for proxied domains.
+- **Low-memory tuning**: Defaults to `GOMEMLIMIT=45MiB` / `GOGC=20`, lazy MITM buffer allocation, `2048`-entry DNS cache, and `4 MB` UDP socket buffer tuning for QUIC/Hysteria2. On GL-MT3600BE (`481 MB` RAM), steady-state RSS measures **34–38 MB** with **69 MB** peak `VmHWM` under 4-stream QUIC stress.
+- **Built-in WebUI & auto-update**: Embedded single-page UI and REST API secured by Bearer/query UUID token, with validated atomic subscription hot-reload every 6 hours and an OpenWrt `procd` init script (`scripts/router/kite-router.init`).
+
+```bash
+# Cross-compile linux/arm64 static binary (full protocols including WireGuard)
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOEXPERIMENT=nojsonv2 \
+  go build -trimpath -ldflags="-s -w -checklinkname=0" \
+  -tags "with_quic,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0" \
+  -o build/kite-router-arm64 ./cmd/kite-router
+```
+
+---
+
 ## Development & Build
 
 ### Prerequisites
@@ -210,7 +229,8 @@ just build
 ├── cmd/
 │   ├── kite/              # Desktop GUI, tray & headless CLI entrypoint
 │   ├── kite-cli/          # Standalone console CLI entrypoint (Windows/headless)
-│   └── kite-helper/       # Privileged helper daemon embedding sing-box
+│   ├── kite-helper/       # Privileged helper daemon embedding sing-box
+│   └── kite-router/       # Lightweight OpenWrt/Linux TPROXY router daemon (Alpha)
 ├── internal/
 │   ├── app/               # Pure-Go application service
 │   ├── cli/               # Cobra CLI commands, formatters & tests
@@ -221,8 +241,10 @@ just build
 │   ├── helper/            # Helper installation, management & IPC server
 │   ├── ipc/               # Local IPC protocol & transport
 │   ├── profile/           # Profile storage, Draft/Apply state & local overrides
+│   ├── router/            # Router config synthesis, TPROXY/ipset/dnsmasq, WebUI & daemon
 │   └── subscription/      # Pure-Go subscription fetcher & parser
 ├── frontend/              # React 19 + TypeScript + Tailwind CSS v4 UI
+├── scripts/router/        # OpenWrt procd init script
 ├── skills/kite/           # Standard Agent Skill path (`bunx skills add rayz2099/kite`)
 ├── resources/             # App icon, tray icon & embedded assets
 └── third_party/sing-box/  # Embedded sing-box core (Git submodule)

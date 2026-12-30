@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Kite Router</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --card: #ffffff;
+    --text: #111827;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --accent: #0f766e;
+    --accent-soft: #ccfbf1;
+    --danger: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #334155;
+      --accent: #14b8a6;
+      --accent-soft: #134e4a;
+      --danger: #ef4444;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  .wrap { max-width: 920px; margin: 0 auto; display: grid; gap: 12px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px 16px;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #9ca3af; }
+  .dot.on { background: #10b981; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 10px; }
+  .stat { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  button, select {
+    font: inherit; padding: 6px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer;
+  }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: wait; }
+  .seg { display: inline-flex; gap: 4px; }
+  .group { margin-top: 10px; }
+  .group-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+  .node {
+    text-align: left; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: transparent; color: var(--text);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .node.now { border-color: var(--accent); background: var(--accent-soft); }
+  .node .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node .lat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .msg { font-size: 12px; color: var(--muted); min-height: 18px; }
+  .err { color: var(--danger); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="row">
+      <div class="title"><span id="dot" class="dot"></span>Kite Router <span id="ver" style="font-size:12px;color:var(--muted);font-weight:400"></span></div>
+      <div class="row">
+        <div class="seg" id="modes">
+          <button data-mode="rule">Rule</button>
+          <button data-mode="global">Global</button>
+          <button data-mode="direct">Direct</button>
+        </div>
+        <button id="tproxyBtn">TPROXY</button>
+        <button id="subBtn">更新订阅</button>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">下行速率</div><div class="v" id="downRate">-</div></div>
+      <div class="stat"><div class="k">上行速率</div><div class="v" id="upRate">-</div></div>
+      <div class="stat"><div class="k">活跃连接</div><div class="v" id="conns">-</div></div>
+      <div class="stat"><div class="k">内存 RSS</div><div class="v" id="rss">-</div></div>
+      <div class="stat"><div class="k">节点数 / 更新时间</div><div class="v" id="subInfo">-</div></div>
+    </div>
+    <div class="msg" id="msg" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card hidden" id="authCard">
+    <div class="row">
+      <input id="tokenInput" type="password" placeholder="输入 API Token (UUID)" style="flex:1;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)" />
+      <button id="saveTokenBtn" class="active">保存</button>
+    </div>
+  </div>
+
+  <div id="policies"></div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+if (params.get('token')) {
+  localStorage.setItem('kite_router_token', params.get('token'));
+  history.replaceState({}, '', location.pathname);
+}
+const getToken = () => localStorage.getItem('kite_router_token') || '';
+const fmtBytes = (n) => {
+  if (!n || n < 0) return '0 B/s';
+  const u = ['B/s','KB/s','MB/s','GB/s']; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return n.toFixed(i ? 1 : 0) + ' ' + u[i];
+};
+const setMsg = (t, isErr=false) => {
+  const el = document.getElementById('msg');
+  el.textContent = t; el.className = isErr ? 'msg err' : 'msg';
+};
+async function api(path, opts = {}) {
+  const headers = Object.assign({'Authorization': 'Bearer ' + getToken(), 'Content-Type': 'application/json'}, opts.headers || {});
+  const res = await fetch(path, Object.assign({}, opts, { headers }));
+  if (res.status === 401) {
+    document.getElementById('authCard').classList.remove('hidden');
+    throw new Error('需要有效的 API Token');
+  }
+  document.getElementById('authCard').classList.add('hidden');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+async function refresh() {
+  try {
+    const [st, act] = await Promise.all([api('/api/status'), api('/api/activity')]);
+    document.getElementById('dot').className = st.running ? 'dot on' : 'dot';
+    document.getElementById('ver').textContent = st.version || '';
+    document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('active', b.dataset.mode === (st.mode || '').toLowerCase()));
+    const tb = document.getElementById('tproxyBtn');
+    tb.textContent = st.tproxyEnabled ? '透明代理: 开' : '透明代理: 关';
+    tb.classList.toggle('active', !!st.tproxyEnabled);
+    document.getElementById('downRate').textContent = fmtBytes(act.download_rate || 0);
+    document.getElementById('upRate').textContent = fmtBytes(act.upload_rate || 0);
+    document.getElementById('conns').textContent = act.active_connections ?? '-';
+    document.getElementById('rss').textContent = st.rssMB ? st.rssMB.toFixed(1) + ' MB' : '-';
+    const upd = st.subUpdatedAt ? new Date(st.subUpdatedAt).toLocaleTimeString() : '-';
+    document.getElementById('subInfo').textContent = `${st.nodeCount || 0} / ${upd}`;
+    if (st.lastSubError) setMsg('订阅告警: ' + st.lastSubError, true);
+  } catch (e) { setMsg(e.message, true); }
+}
+async function loadPolicies() {
+  try {
+    const data = await api('/api/policies');
+    const root = document.getElementById('policies');
+    root.innerHTML = '';
+    (data.groups || []).forEach(g => {
+      const card = document.createElement('div');
+      card.className = 'card group';
+      const head = document.createElement('div');
+      head.className = 'group-head';
+      head.innerHTML = `<div><strong>${g.tag}</strong> <span style="font-size:12px;color:var(--muted)">(${g.type} · ${g.now || '-'})</span></div>`;
+      const btn = document.createElement('button');
+      btn.textContent = '测速';
+      btn.onclick = async () => {
+        btn.disabled = true; setMsg('正在测速 ' + g.tag + '...');
+        try {
+          await api('/api/policies/test', { method: 'POST', body: JSON.stringify({ group: g.tag }) });
+          setMsg('测速完成: ' + g.tag);
+          await loadPolicies();
+        } catch (e) { setMsg(e.message, true); }
+        finally { btn.disabled = false; }
+      };
+      head.appendChild(btn);
+      card.appendChild(head);
+      const grid = document.createElement('div');
+      grid.className = 'nodes';
+      (g.all || []).forEach(n => {
+        const b = document.createElement('button');
+        b.className = 'node' + (n === g.now ? ' now' : '');
+        const d = (g.delays || {})[n];
+        b.innerHTML = `<span class="name"></span><span class="lat">${d ? d + 'ms' : '-'}</span>`;
+        b.querySelector('.name').textContent = n;
+        b.onclick = async () => {
+          if (g.type !== 'selector') return;
+          try {
+            await api('/api/policies/select', { method: 'POST', body: JSON.stringify({ group: g.tag, outbound: n }) });
+            setMsg(`已切换 ${g.tag} -> ${n}`);
+            await loadPolicies();
+          } catch (e) { setMsg(e.message, true); }
+        };
+        grid.appendChild(b);
+      });
+      card.appendChild(grid);
+      root.appendChild(card);
+    });
+  } catch (e) { setMsg(e.message, true); }
+}
+document.querySelectorAll('#modes button').forEach(b => {
+  b.onclick = async () => {
+    try { await api('/api/mode', { method: 'POST', body: JSON.stringify({ mode: b.dataset.mode }) }); setMsg('模式已切换: ' + b.dataset.mode); await refresh(); }
+    catch (e) { setMsg(e.message, true); }
+  };
+});
+document.getElementById('tproxyBtn').onclick = async () => {
+  const b = document.getElementById('tproxyBtn');
+  const next = !b.classList.contains('active');
+  b.disabled = true;
+  try { await api('/api/tproxy', { method: 'POST', body: JSON.stringify({ enabled: next }) }); setMsg(next ? '透明代理已开启' : '透明代理已关闭'); await refresh(); }
+  catch (e) { setMsg(e.message, true); }
+  finally { b.disabled = false; }
+};
+document.getElementById('subBtn').onclick = async () => {
+  const b = document.getElementById('subBtn'); b.disabled = true; setMsg('正在拉取并校验订阅...');
+  try { await api('/api/sub/update', { method: 'POST' }); setMsg('订阅已原子更新'); await Promise.all([refresh(), loadPolicies()]); }
+  catch (e) { setMsg(e.message, true); }
+  finally { b.disabled = false; }
+};
+document.getElementById('saveTokenBtn').onclick = () => {
+  localStorage.setItem('kite_router_token', document.getElementById('tokenInput').value.trim());
+  refresh(); loadPolicies();
+};
+refresh(); loadPolicies();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

@@ -148,6 +148,25 @@ flowchart LR
 
 ---
 
+## Kite Router（OpenWrt / Linux 路由器版 Alpha）
+
+`cmd/kite-router` 提供面向 OpenWrt / Linux 路由器的轻量无头守护进程（`CGO_ENABLED=0` 纯 Go 静态二进制，内嵌 `sing-box`）：
+
+- **透明代理与硬件卸载**：`iptables` `TPROXY` 仅挂载 `mangle PREROUTING -i <lanIface>`（不碰 `OUTPUT`），配合 `route.default_mark = 255` 防回环；存在 `/etc/kite/cn-ipv4.txt` 时自动批量导入 `ipset kite_cn`，使国内直连直接在内核层走硬件 NAT 卸载。
+- **DNS 分流与防泄漏**：通过 `dnsmasq` drop-in 转发至本机 `dns-in`（`:1053`），仅启用 IPv4 FakeIP（`198.18.0.0/15`）并屏蔽代理域名 `AAAA` 记录。
+- **低内存与高性能调优**：默认 `GOMEMLIMIT=45MiB` / `GOGC=20`、惰性初始化 MITM 缓冲、`2048` 条 DNS 缓存，启动时自动将 UDP `rmem_max` / `wmem_max` 调至 `4 MB`。在 GL-MT3600BE（`481 MB` 内存）实测稳态 RSS **`34–38 MB`**、4 并发 QUIC 压测峰值 `VmHWM` **`69 MB`**。
+- **内置单页 WebUI 与自动更新**：内置 UUID Token 鉴权的 WebUI 与 REST API（支持 `Bearer` / `?token=`），订阅每 6 小时自动校验并原子热重载，附带 OpenWrt `procd` 启动脚本（`scripts/router/kite-router.init`）。
+
+```bash
+# 交叉编译 linux/arm64 静态二进制（保留全协议含 WireGuard）
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOEXPERIMENT=nojsonv2 \
+  go build -trimpath -ldflags="-s -w -checklinkname=0" \
+  -tags "with_quic,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0" \
+  -o build/kite-router-arm64 ./cmd/kite-router
+```
+
+---
+
 ## 开发与构建
 
 ### 环境要求
@@ -210,7 +229,8 @@ just build
 ├── cmd/
 │   ├── kite/              # 桌面 GUI、系统托盘与无头 CLI 入口
 │   ├── kite-cli/          # 纯 Go 控制台 CLI 入口（Windows / 无头环境）
-│   └── kite-helper/       # 内嵌 sing-box 的特权 Helper 守护进程
+│   ├── kite-helper/       # 内嵌 sing-box 的特权 Helper 守护进程
+│   └── kite-router/       # 轻量 OpenWrt/Linux TPROXY 路由器守护进程（Alpha）
 ├── internal/
 │   ├── app/               # 纯 Go 应用服务层
 │   ├── cli/               # Cobra CLI 命令树、格式化输出与单测
@@ -221,8 +241,10 @@ just build
 │   ├── helper/            # Helper 安装、管理与 IPC 服务端
 │   ├── ipc/               # 本地 IPC 协议与传输层
 │   ├── profile/           # 配置存储、Draft/Apply 状态与本地覆盖
+│   ├── router/            # 路由器配置合成、TPROXY/ipset/dnsmasq、WebUI 与守护进程
 │   └── subscription/      # 纯 Go 订阅拉取与解析引擎
 ├── frontend/              # React 19 + TypeScript + Tailwind CSS v4 前端
+├── scripts/router/        # OpenWrt procd 启动脚本
 ├── skills/kite/           # 标准 Agent Skill 目录（支持 `bunx skills add rayz2099/kite`）
 ├── resources/             # 应用图标、托盘图标与内嵌资源
 └── third_party/sing-box/  # 内嵌 sing-box 内核（Git Submodule）
