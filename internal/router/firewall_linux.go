@@ -96,6 +96,8 @@ func ApplyTProxy(ctx context.Context, lanIface string, tproxyPort int, tproxyAll
 			return fmt.Errorf("apply tproxy (%s): %w", strings.Join(args, " "), err)
 		}
 	}
+	// 切换或重装 TPROXY 后清理旧 UDP conntrack，避免残留未经 SNAT 的流表项因持续保活而卡死在 180s 超时环路中。
+	flushUDPConntrack(ctx)
 	return nil
 }
 
@@ -108,7 +110,18 @@ func CleanupTProxy(ctx context.Context) error {
 		}
 	}
 	_ = exec.CommandContext(ctx, "ip", "route", "flush", "table", tproxyTableID).Run()
+	// 移除规则后同步释放旧 UDP conntrack，确保后续直连流量重新走 POSTROUTING MASQUERADE。
+	flushUDPConntrack(ctx)
 	return nil
+}
+
+// flushUDPConntrack 在存在 conntrack 工具时尽最大努力清理 UDP 流表，避免 TPROXY 切换后残留毒化表项；
+// 若设备未安装 conntrack（如精简原厂固件）则静默跳过，不阻塞主流程。
+func flushUDPConntrack(ctx context.Context) {
+	if _, err := exec.LookPath("conntrack"); err != nil {
+		return
+	}
+	_ = exec.CommandContext(ctx, "conntrack", "-D", "-p", "udp").Run()
 }
 
 // ApplyRedirect 仅在 nat PREROUTING 挂载 TCP REDIRECT 链，适配缺少 xt_TPROXY 的旧内核（如 Linux 4.4）；
