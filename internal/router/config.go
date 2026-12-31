@@ -25,6 +25,12 @@ const (
 	DefaultLanIface = "br-lan"
 	// DefaultMode 为默认出站分流模式。
 	DefaultMode = "rule"
+	// ProxyModeTProxy 表示使用 mangle 表 TPROXY 接管 TCP/UDP（需内核支持 xt_TPROXY）。
+	ProxyModeTProxy = "tproxy"
+	// ProxyModeRedirect 表示使用 nat 表 REDIRECT 接管 TCP（兼容无 xt_TPROXY 的旧内核）。
+	ProxyModeRedirect = "redirect"
+	// DefaultProxyMode 保持既有 GL-MT3600BE 的默认透明代理模式不变。
+	DefaultProxyMode = ProxyModeTProxy
 	// DefaultSubUpdateIntervalHours 为订阅自动更新默认周期。
 	DefaultSubUpdateIntervalHours = 6
 	// DefaultFWMark 为 sing-box 自身出站标记，配合 iptables 首条放行防止回环死锁。
@@ -49,9 +55,12 @@ type Config struct {
 	DNSPort                int    `json:"dnsPort"`
 	MixedPort              int    `json:"mixedPort"`
 	LanIface               string `json:"lanIface"`
+	BridgeInIface          string `json:"bridgeInIface,omitempty"`
 	Mode                   string `json:"mode"`
+	ProxyMode              string `json:"proxyMode"`
 	TProxyEnabled          bool   `json:"tproxyEnabled"`
 	DNSRedirectEnabled     bool   `json:"dnsRedirectEnabled"`
+	HijackDNS              bool   `json:"hijackDns,omitempty"`
 	LogLevel               string `json:"logLevel"`
 }
 
@@ -66,6 +75,7 @@ func DefaultConfig() Config {
 		MixedPort:              DefaultMixedPort,
 		LanIface:               DefaultLanIface,
 		Mode:                   DefaultMode,
+		ProxyMode:              DefaultProxyMode,
 		TProxyEnabled:          true,
 		DNSRedirectEnabled:     true,
 		LogLevel:               "info",
@@ -133,7 +143,9 @@ func (c Config) Normalize() Config {
 		c.MixedPort = DefaultMixedPort
 	}
 	c.LanIface = cmp.Or(strings.TrimSpace(c.LanIface), DefaultLanIface)
+	c.BridgeInIface = strings.TrimSpace(c.BridgeInIface)
 	c.Mode = cmp.Or(strings.ToLower(strings.TrimSpace(c.Mode)), DefaultMode)
+	c.ProxyMode = cmp.Or(strings.ToLower(strings.TrimSpace(c.ProxyMode)), DefaultProxyMode)
 	c.LogLevel = cmp.Or(strings.ToLower(strings.TrimSpace(c.LogLevel)), "info")
 	return c
 }
@@ -150,6 +162,11 @@ func (c Config) Validate() error {
 	case "rule", "global", "direct":
 	default:
 		return fmt.Errorf("invalid mode %q: %w", c.Mode, ErrInvalidConfig)
+	}
+	switch c.ProxyMode {
+	case ProxyModeTProxy, ProxyModeRedirect:
+	default:
+		return fmt.Errorf("invalid proxyMode %q: %w", c.ProxyMode, ErrInvalidConfig)
 	}
 	return nil
 }

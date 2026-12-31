@@ -20,9 +20,14 @@ func TestSynthesizeConfig(t *testing.T) {
 	}`)
 
 	tests := []struct {
-		name string
-		cfg  Config
-		sub  []byte
+		name            string
+		cfg             Config
+		sub             []byte
+		wantType        string
+		wantTag         string
+		wantListen      string
+		wantDNSInListen string
+		forbidInType    string
 	}{
 		{
 			name: "minimal kite json with tproxy and ipv4 fakeip",
@@ -34,7 +39,50 @@ func TestSynthesizeConfig(t *testing.T) {
 				MixedPort:  1088,
 				Mode:       "rule",
 			},
-			sub: minimalSub,
+			sub:             minimalSub,
+			wantType:        "tproxy",
+			wantTag:         tproxyInTag,
+			wantListen:      "127.0.0.1",
+			wantDNSInListen: "127.0.0.1",
+			forbidInType:    "redirect",
+		},
+		{
+			name: "redirect mode for legacy kernel without xt_TPROXY",
+			cfg: Config{
+				SubURL:     "https://file.linran.top/singbox/kite.json",
+				DataDir:    "/data/kite",
+				TProxyPort: 7893,
+				DNSPort:    1053,
+				MixedPort:  1088,
+				Mode:       "rule",
+				ProxyMode:  ProxyModeRedirect,
+			},
+			sub:             minimalSub,
+			wantType:        "redirect",
+			wantTag:         redirectInTag,
+			wantListen:      "0.0.0.0",
+			wantDNSInListen: "127.0.0.1",
+			forbidInType:    "tproxy",
+		},
+		{
+			name: "redirect mode with ap bridge dns hijack",
+			cfg: Config{
+				SubURL:        "https://file.linran.top/singbox/kite.json",
+				DataDir:       "/data/kite",
+				TProxyPort:    7893,
+				DNSPort:       1053,
+				MixedPort:     1088,
+				Mode:          "rule",
+				ProxyMode:     ProxyModeRedirect,
+				BridgeInIface: "wl+",
+				HijackDNS:     true,
+			},
+			sub:             minimalSub,
+			wantType:        "redirect",
+			wantTag:         redirectInTag,
+			wantListen:      "0.0.0.0",
+			wantDNSInListen: "0.0.0.0",
+			forbidInType:    "tproxy",
 		},
 	}
 
@@ -52,30 +100,59 @@ func TestSynthesizeConfig(t *testing.T) {
 				t.Fatalf("unmarshal synthesized config: %v", err)
 			}
 
-			// 验证入站含 tproxy-in 与 dns-in，且不含 tun-in。
+			// 验证入站包含目标透明代理入站与 dns-in，且不含禁用入站与 tun-in。
 			inbounds, _ := doc["inbounds"].([]any)
-			var hasTProxy, hasDNSIn, hasTUN bool
+			var hasTarget, hasDNSIn, hasTUN, hasForbidden bool
 			for _, item := range inbounds {
 				obj, _ := item.(map[string]any)
-				switch obj["type"] {
-				case "tproxy":
-					hasTProxy = true
-				case "direct":
-					if obj["tag"] == dnsInTag {
-						hasDNSIn = true
+				inType, _ := obj["type"].(string)
+				if inType == tc.wantType {
+					if obj["tag"] != tc.wantTag {
+						t.Fatalf("%s inbound tag = %v, want %s", tc.wantType, obj["tag"], tc.wantTag)
 					}
-				case "tun":
+					if obj["listen"] != tc.wantListen {
+						t.Fatalf("%s inbound listen = %v, want %s", tc.wantType, obj["listen"], tc.wantListen)
+					}
+					hasTarget = true
+				}
+				if inType == tc.forbidInType {
+					hasForbidden = true
+				}
+				if inType == "direct" && obj["tag"] == dnsInTag {
+					if obj["listen"] != tc.wantDNSInListen {
+						t.Fatalf("dns-in listen = %v, want %s", obj["listen"], tc.wantDNSInListen)
+					}
+					hasDNSIn = true
+				}
+				if inType == "tun" {
 					hasTUN = true
 				}
 			}
-			if !hasTProxy || !hasDNSIn || hasTUN {
-				t.Fatalf("unexpected inbounds: tproxy=%v dnsIn=%v tun=%v", hasTProxy, hasDNSIn, hasTUN)
+			if !hasTarget || !hasDNSIn || hasTUN || hasForbidden {
+				t.Fatalf("unexpected inbounds: target=%v dnsIn=%v tun=%v forbidden=%v", hasTarget, hasDNSIn, hasTUN, hasForbidden)
 			}
 
-			// 验证 default_mark = 255 防回环，且前置 hijack-dns。
+			// 验证 default_mark = 255 防回环，且前置 hijack-dns 与对应入站的 sniff 规则。
 			route, _ := doc["route"].(map[string]any)
 			if gotMark, _ := route["default_mark"].(float64); int(gotMark) != DefaultFWMark {
 				t.Fatalf("route.default_mark = %v, want %d", route["default_mark"], DefaultFWMark)
+			}
+			rules, _ := route["rules"].([]any)
+			var hasSniff bool
+			for _, item := range rules {
+				obj, _ := item.(map[string]any)
+				if obj["action"] != "sniff" {
+					continue
+				}
+				inList, _ := obj["inbound"].([]any)
+				for _, tag := range inList {
+					if tag == tc.wantTag {
+						hasSniff = true
+					}
+				}
+			}
+			if !hasSniff {
+				t.Fatalf("missing sniff rule for inbound %q", tc.wantTag)
 			}
 
 			// 验证 FakeIP 仅分配 IPv4 段且未配置 MITM。

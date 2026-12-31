@@ -35,25 +35,26 @@ type routerMeta struct {
 
 // StatusSnapshot 描述路由器守护进程对外暴露的实时状态。
 type StatusSnapshot struct {
-	Version        string    `json:"version"`
-	Running        bool      `json:"running"`
-	Mode           string    `json:"mode"`
-	Modes          []string  `json:"modes"`
-	TProxyEnabled  bool      `json:"tproxyEnabled"`
-	DNSEnabled     bool      `json:"dnsEnabled"`
-	SubURL         string    `json:"subUrl"`
-	NodeCount      int       `json:"nodeCount"`
-	SubUpdatedAt   time.Time `json:"subUpdatedAt,omitempty"`
-	LastSubError   string    `json:"lastSubError,omitempty"`
-	RSSMB          float64   `json:"rssMB"`
-	GoHeapAllocMB  float64   `json:"goHeapAllocMB"`
-	Goroutines     int       `json:"goroutines"`
-	UptimeSeconds  int64     `json:"uptimeSeconds"`
-	LastCoreError  string    `json:"lastCoreError,omitempty"`
-	MixedPort      int       `json:"mixedPort"`
-	TProxyPort     int       `json:"tproxyPort"`
-	DNSPort        int       `json:"dnsPort"`
-	LanIface       string    `json:"lanIface"`
+	Version       string    `json:"version"`
+	Running       bool      `json:"running"`
+	Mode          string    `json:"mode"`
+	Modes         []string  `json:"modes"`
+	ProxyMode     string    `json:"proxyMode"`
+	TProxyEnabled bool      `json:"tproxyEnabled"`
+	DNSEnabled    bool      `json:"dnsEnabled"`
+	SubURL        string    `json:"subUrl"`
+	NodeCount     int       `json:"nodeCount"`
+	SubUpdatedAt  time.Time `json:"subUpdatedAt,omitempty"`
+	LastSubError  string    `json:"lastSubError,omitempty"`
+	RSSMB         float64   `json:"rssMB"`
+	GoHeapAllocMB float64   `json:"goHeapAllocMB"`
+	Goroutines    int       `json:"goroutines"`
+	UptimeSeconds int64     `json:"uptimeSeconds"`
+	LastCoreError string    `json:"lastCoreError,omitempty"`
+	MixedPort     int       `json:"mixedPort"`
+	TProxyPort    int       `json:"tproxyPort"`
+	DNSPort       int       `json:"dnsPort"`
+	LanIface      string    `json:"lanIface"`
 }
 
 // Daemon 编排内嵌 sing-box Core、订阅自动更新、健康检查与透明代理防火墙生命周期。
@@ -134,7 +135,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		} else {
 			d.logger.Info("loaded cn ipset for hardware offload", "entries", n)
 		}
-		if err := ApplyTProxy(ctx, d.cfg.LanIface, d.cfg.TProxyPort); err != nil {
+		if err := applyTransparentProxy(ctx, d.cfg); err != nil {
 			_ = d.mgr.Stop(context.Background())
 			return err
 		}
@@ -145,7 +146,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 
 	if d.cfg.DNSRedirectEnabled {
 		if err := ApplyDNSRedirect(ctx, d.cfg.DNSPort); err != nil {
-			_ = CleanupTProxy(context.Background())
+			_ = cleanupTransparentProxy(context.Background(), d.cfg.ProxyMode)
 			d.mu.Lock()
 			d.tproxyActive = false
 			d.mu.Unlock()
@@ -188,8 +189,8 @@ func (d *Daemon) Stop(ctx context.Context) error {
 		}
 	}
 	if tproxyOn {
-		if err := CleanupTProxy(ctx); err != nil {
-			d.logger.Warn("cleanup tproxy failed", "err", err)
+		if err := cleanupTransparentProxy(ctx, d.cfg.ProxyMode); err != nil {
+			d.logger.Warn("cleanup transparent proxy failed", "proxyMode", d.cfg.ProxyMode, "err", err)
 		}
 	}
 
@@ -227,6 +228,7 @@ func (d *Daemon) Status() StatusSnapshot {
 		Running:       st.Running,
 		Mode:          st.Mode,
 		Modes:         st.Modes,
+		ProxyMode:     cfg.ProxyMode,
 		TProxyEnabled: tproxyOn,
 		DNSEnabled:    dnsOn,
 		SubURL:        cfg.SubURL,
@@ -297,11 +299,11 @@ func (d *Daemon) SetTProxyEnabled(ctx context.Context, enabled bool) error {
 		if err := d.waitCoreHealthy(ctx); err != nil {
 			return fmt.Errorf("core unhealthy: %w", err)
 		}
-		if err := ApplyTProxy(ctx, cfg.LanIface, cfg.TProxyPort); err != nil {
+		if err := applyTransparentProxy(ctx, cfg); err != nil {
 			return err
 		}
 		if err := ApplyDNSRedirect(ctx, cfg.DNSPort); err != nil {
-			_ = CleanupTProxy(context.Background())
+			_ = cleanupTransparentProxy(context.Background(), cfg.ProxyMode)
 			return err
 		}
 		d.mu.Lock()
@@ -318,7 +320,7 @@ func (d *Daemon) SetTProxyEnabled(ctx context.Context, enabled bool) error {
 	}
 
 	_ = CleanupDNSRedirect(ctx)
-	_ = CleanupTProxy(ctx)
+	_ = cleanupTransparentProxy(ctx, cfg.ProxyMode)
 	d.mu.Lock()
 	d.tproxyActive = false
 	d.dnsActive = false
@@ -569,6 +571,20 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("rename temp file %s: %w", path, err)
 	}
 	return nil
+}
+
+func applyTransparentProxy(ctx context.Context, cfg Config) error {
+	if cfg.ProxyMode == ProxyModeRedirect {
+		return ApplyRedirect(ctx, cfg.LanIface, cfg.BridgeInIface, cfg.TProxyPort, cfg.DNSPort, cfg.HijackDNS)
+	}
+	return ApplyTProxy(ctx, cfg.LanIface, cfg.TProxyPort)
+}
+
+func cleanupTransparentProxy(ctx context.Context, proxyMode string) error {
+	if proxyMode == ProxyModeRedirect {
+		return CleanupRedirect(ctx)
+	}
+	return CleanupTProxy(ctx)
 }
 
 func readSelfRSSMB() float64 {

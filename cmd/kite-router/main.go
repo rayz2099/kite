@@ -16,7 +16,7 @@ import (
 	"github.com/rayz2099/kite/internal/router"
 )
 
-var version = "0.0.19-router-alpha.2"
+var version = "0.0.20"
 
 func main() {
 	// 路由器（如 GL-MT3600BE 481MB）无 Swap，未显式传环境变量时默认收紧 GC 目标以控制 RSS。
@@ -50,6 +50,7 @@ func run(args []string) error {
 		defer cancel()
 		_ = router.CleanupDNSRedirect(ctx)
 		_ = router.CleanupTProxy(ctx)
+		_ = router.CleanupRedirect(ctx)
 		fmt.Println("cleaned")
 		return nil
 	case "serve":

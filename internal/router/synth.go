@@ -17,6 +17,7 @@ const (
 	fakeIPTag     = "fakeip-dns"
 	dnsInTag      = "dns-in"
 	tproxyInTag   = "tproxy-in"
+	redirectInTag = "redirect-in"
 	dnsCacheCap   = 2048
 	urlTestIntv   = "10m"
 )
@@ -58,7 +59,7 @@ func SynthesizeConfig(rawSub []byte, cfg Config) ([]byte, error) {
 	applyRouterLog(doc, norm.LogLevel)
 	injectRouterInbounds(doc, norm)
 	applyRouterOutbounds(doc)
-	applyRouterRoute(doc, norm.DataDir)
+	applyRouterRoute(doc, norm)
 	applyRouterDNS(doc)
 	applyRouterCache(doc, norm.DataDir)
 
@@ -93,24 +94,41 @@ func injectRouterInbounds(doc map[string]any, cfg Config) {
 		}
 		tag, _ := obj["tag"].(string)
 		inType, _ := obj["type"].(string)
-		if tag == tproxyInTag || tag == dnsInTag || inType == "tproxy" || inType == "tun" {
+		if tag == tproxyInTag || tag == redirectInTag || tag == dnsInTag || inType == "tproxy" || inType == "redirect" || inType == "tun" {
 			continue
 		}
 		filtered = append(filtered, obj)
 	}
 
-	// 仅绑定回环地址，防止局域网或 WAN 直接探测 TPROXY / 内部 DNS 端口。
-	filtered = append(filtered,
-		map[string]any{
-			"type":        "tproxy",
-			"tag":         tproxyInTag,
-			"listen":      "127.0.0.1",
+	transparentIn := map[string]any{
+		"type":        "tproxy",
+		"tag":         tproxyInTag,
+		"listen":      "127.0.0.1",
+		"listen_port": cfg.TProxyPort,
+	}
+	if cfg.ProxyMode == ProxyModeRedirect {
+		// REDIRECT 会将目标 IP 改写为入站接口地址而非回环，故必须监听 0.0.0.0；
+		// 仅由 nat PREROUTING -i <lanIface> 引流，不暴露给外部接口。
+		transparentIn = map[string]any{
+			"type":        "redirect",
+			"tag":         redirectInTag,
+			"listen":      "0.0.0.0",
 			"listen_port": cfg.TProxyPort,
-		},
+		}
+	}
+
+	dnsInListen := "127.0.0.1"
+	if cfg.ProxyMode == ProxyModeRedirect && cfg.HijackDNS {
+		// AP 透明劫持会将外部 53 端口 REDIRECT 为入站接口地址而非回环，故 dns-in 需监听 0.0.0.0。
+		dnsInListen = "0.0.0.0"
+	}
+
+	filtered = append(filtered,
+		transparentIn,
 		map[string]any{
 			"type":        "direct",
 			"tag":         dnsInTag,
-			"listen":      "127.0.0.1",
+			"listen":      dnsInListen,
 			"listen_port": cfg.DNSPort,
 		},
 	)
@@ -134,7 +152,8 @@ func applyRouterOutbounds(doc map[string]any) {
 	}
 }
 
-func applyRouterRoute(doc map[string]any, dataDir string) {
+func applyRouterRoute(doc map[string]any, cfg Config) {
+	dataDir := cfg.DataDir
 	route, ok := doc["route"].(map[string]any)
 	if !ok || route == nil {
 		route = map[string]any{}
@@ -172,16 +191,20 @@ func applyRouterRoute(doc map[string]any, dataDir string) {
 		}
 	}
 
+	inTag := tproxyInTag
+	if cfg.ProxyMode == ProxyModeRedirect {
+		inTag = redirectInTag
+	}
 	rules, _ := route["rules"].([]any)
 	newRules := make([]any, 0, len(rules)+3)
-	// 先劫持 dns-in，再做协议嗅探以使 FakeIP/TPROXY 连接准确命中域名规则。
+	// 先劫持 dns-in，再做协议嗅探以使 FakeIP/透明代理连接准确命中域名规则。
 	newRules = append(newRules,
 		map[string]any{
 			"inbound": []any{dnsInTag},
 			"action":  "hijack-dns",
 		},
 		map[string]any{
-			"inbound": []any{tproxyInTag},
+			"inbound": []any{inTag},
 			"action":  "sniff",
 		},
 	)

@@ -14,13 +14,14 @@ import (
 )
 
 const (
-	tproxyChainName  = "KITE_TPROXY"
-	tproxyTableID    = "100"
-	tproxyFWMark     = "0x1"
-	dnsmasqConfPath  = "/tmp/dnsmasq.d/99-kite.conf"
-	cnIPSetName      = "kite_cn"
-	cnIPSetFileName  = "cn-ipv4.txt"
-	kernelUDPMaxBuf  = "4194304"
+	tproxyChainName   = "KITE_TPROXY"
+	redirectChainName = "KITE_REDIRECT"
+	tproxyTableID     = "100"
+	tproxyFWMark      = "0x1"
+	dnsmasqConfPath   = "/tmp/dnsmasq.d/99-kite.conf"
+	cnIPSetName       = "kite_cn"
+	cnIPSetFileName   = "cn-ipv4.txt"
+	kernelUDPMaxBuf   = "4194304"
 )
 
 var bypassCIDRs = []string{
@@ -92,22 +93,125 @@ func ApplyTProxy(ctx context.Context, lanIface string, tproxyPort int) error {
 
 // CleanupTProxy 移除所有 Kite TPROXY iptables 规则与策略路由，失败不阻塞主流程。
 func CleanupTProxy(ctx context.Context) error {
+	cleanupChain(ctx, "mangle", tproxyChainName)
+	for range 4 {
+		if exec.CommandContext(ctx, "ip", "rule", "del", "fwmark", tproxyFWMark, "lookup", tproxyTableID).Run() != nil {
+			break
+		}
+	}
+	_ = exec.CommandContext(ctx, "ip", "route", "flush", "table", tproxyTableID).Run()
+	return nil
+}
+
+// ApplyRedirect 仅在 nat PREROUTING 挂载 TCP REDIRECT 链，适配缺少 xt_TPROXY 的旧内核（如 Linux 4.4）；
+// 当指定 bridgeInIface（如 wl+）时，通过 xt_physdev 仅接管进入指定桥接端口的 AP 客户端流量。
+func ApplyRedirect(ctx context.Context, lanIface, bridgeInIface string, redirectPort, dnsPort int, hijackDNS bool) error {
+	iface := strings.TrimSpace(lanIface)
+	if iface == "" {
+		return fmt.Errorf("apply redirect: empty lan interface: %w", ErrInvalidConfig)
+	}
+	if !validPort(redirectPort) {
+		return fmt.Errorf("apply redirect: invalid redirect port %d: %w", redirectPort, ErrInvalidConfig)
+	}
+	if hijackDNS && !validPort(dnsPort) {
+		return fmt.Errorf("apply redirect: invalid dns port %d: %w", dnsPort, ErrInvalidConfig)
+	}
+
+	// 先清理残留规则，确保幂等重入。
+	_ = CleanupRedirect(ctx)
+
+	portStr := strconv.Itoa(redirectPort)
+	fwMarkHex := fmt.Sprintf("0x%x", DefaultFWMark)
+	bridgePort := strings.TrimSpace(bridgeInIface)
+
+	setupCmds := [][]string{
+		{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+	}
+	if bridgePort != "" {
+		// 确保桥接帧经过 iptables nat PREROUTING，才能在不改客户端网关的情况下完成 AP 透明代理。
+		setupCmds = append(setupCmds, []string{"sysctl", "-w", "net.bridge.bridge-nf-call-iptables=1"})
+		_ = runCmd(ctx, "sysctl", "-w", "net.ipv4.conf."+iface+".send_redirects=0")
+	}
+
+	setupCmds = append(setupCmds,
+		[]string{"iptables", "-t", "nat", "-N", redirectChainName},
+		// 首条放行 sing-box 自身出站标记，防止代理流量回环。
+		[]string{"iptables", "-t", "nat", "-A", redirectChainName, "-m", "mark", "--mark", fwMarkHex, "-j", "RETURN"},
+	)
+
+	if hijackDNS {
+		dnsPortStr := strconv.Itoa(dnsPort)
+		// 客户端未修改 DNS 时直接透明劫持任意 53 端口查询至 kite dns-in。
+		setupCmds = append(setupCmds,
+			[]string{"iptables", "-t", "nat", "-A", redirectChainName, "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", dnsPortStr},
+			[]string{"iptables", "-t", "nat", "-A", redirectChainName, "-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", dnsPortStr},
+		)
+	} else {
+		// LAN 发往 53 的 TCP DNS 交给 dnsmasq（再转发给 kite dns-in）。
+		setupCmds = append(setupCmds,
+			[]string{"iptables", "-t", "nat", "-A", redirectChainName, "-p", "tcp", "--dport", "53", "-j", "RETURN"},
+		)
+	}
+
+	// FakeIP 网段必须优先于保留/私网规则劫持。
+	setupCmds = append(setupCmds,
+		[]string{"iptables", "-t", "nat", "-A", redirectChainName, "-d", fakeIPv4Range, "-p", "tcp", "-j", "REDIRECT", "--to-ports", portStr},
+	)
+
+	for _, cidr := range bypassCIDRs {
+		setupCmds = append(setupCmds, []string{"iptables", "-t", "nat", "-A", redirectChainName, "-d", cidr, "-j", "RETURN"})
+	}
+
+	// 若系统预置了 kite_cn ipset，则国内 IP 直接放行以保留内核硬件/NSS 卸载。
+	if hasIPSet(ctx, cnIPSetName) {
+		setupCmds = append(setupCmds, []string{"iptables", "-t", "nat", "-A", redirectChainName, "-m", "set", "--match-set", cnIPSetName, "dst", "-j", "RETURN"})
+	}
+
+	setupCmds = append(setupCmds,
+		[]string{"iptables", "-t", "nat", "-A", redirectChainName, "-p", "tcp", "-j", "REDIRECT", "--to-ports", portStr},
+	)
+	if bridgePort != "" {
+		setupCmds = append(setupCmds,
+			[]string{"iptables", "-t", "nat", "-I", "PREROUTING", "1", "-i", iface, "-m", "physdev", "--physdev-in", bridgePort, "-j", redirectChainName},
+		)
+	} else {
+		setupCmds = append(setupCmds,
+			[]string{"iptables", "-t", "nat", "-I", "PREROUTING", "1", "-i", iface, "-j", redirectChainName},
+		)
+	}
+
+	for _, args := range setupCmds {
+		if err := runCmd(ctx, args[0], args[1:]...); err != nil {
+			_ = CleanupRedirect(ctx)
+			return fmt.Errorf("apply redirect (%s): %w", strings.Join(args, " "), err)
+		}
+	}
+	return nil
+}
+
+// CleanupRedirect 移除所有 Kite REDIRECT iptables 规则，失败不阻塞主流程。
+func CleanupRedirect(ctx context.Context) error {
+	cleanupChain(ctx, "nat", redirectChainName)
+	return nil
+}
+
+func cleanupChain(ctx context.Context, table, chain string) {
 	// 反复移除 PREROUTING 对自定义链的引用（兼容历史重复挂载）。
 	for range 8 {
-		out, err := exec.CommandContext(ctx, "iptables", "-t", "mangle", "-S", "PREROUTING").Output()
+		out, err := exec.CommandContext(ctx, "iptables", "-t", table, "-S", "PREROUTING").Output()
 		if err != nil {
 			break
 		}
 		removed := false
 		for line := range strings.SplitSeq(string(out), "\n") {
-			if !strings.Contains(line, tproxyChainName) {
+			if !strings.Contains(line, chain) {
 				continue
 			}
 			fields := strings.Fields(line)
 			if len(fields) < 2 || fields[0] != "-A" {
 				continue
 			}
-			delArgs := append([]string{"-t", "mangle", "-D"}, fields[1:]...)
+			delArgs := append([]string{"-t", table, "-D"}, fields[1:]...)
 			if exec.CommandContext(ctx, "iptables", delArgs...).Run() == nil {
 				removed = true
 			}
@@ -116,15 +220,8 @@ func CleanupTProxy(ctx context.Context) error {
 			break
 		}
 	}
-	_ = exec.CommandContext(ctx, "iptables", "-t", "mangle", "-F", tproxyChainName).Run()
-	_ = exec.CommandContext(ctx, "iptables", "-t", "mangle", "-X", tproxyChainName).Run()
-	for range 4 {
-		if exec.CommandContext(ctx, "ip", "rule", "del", "fwmark", tproxyFWMark, "lookup", tproxyTableID).Run() != nil {
-			break
-		}
-	}
-	_ = exec.CommandContext(ctx, "ip", "route", "flush", "table", tproxyTableID).Run()
-	return nil
+	_ = exec.CommandContext(ctx, "iptables", "-t", table, "-F", chain).Run()
+	_ = exec.CommandContext(ctx, "iptables", "-t", table, "-X", chain).Run()
 }
 
 // ApplyDNSRedirect 通过 dnsmasq drop-in 配置将默认上游指向本机 kite dns-in，不改动原厂主配置文件。

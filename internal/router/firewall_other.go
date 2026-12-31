@@ -19,6 +19,16 @@ func CleanupTProxy(_ context.Context) error {
 	return nil
 }
 
+// ApplyRedirect 在非 Linux 平台返回不支持错误。
+func ApplyRedirect(_ context.Context, _, _ string, _, _ int, _ bool) error {
+	return errUnsupportedOS
+}
+
+// CleanupRedirect 在非 Linux 平台为空操作。
+func CleanupRedirect(_ context.Context) error {
+	return nil
+}
+
 // ApplyDNSRedirect 在非 Linux 平台返回不支持错误。
 func ApplyDNSRedirect(_ context.Context, _ int) error {
 	return errUnsupportedOS
