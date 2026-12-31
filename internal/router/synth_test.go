@@ -264,6 +264,13 @@ func TestSynthesizeConfig(t *testing.T) {
 	}
 }
 
+func TestDefaultConfigTProxyAllUDP(t *testing.T) {
+	t.Parallel()
+	if DefaultConfig().TProxyAllUDP {
+		t.Fatalf("DefaultConfig().TProxyAllUDP = true, want false")
+	}
+}
+
 func toStringSlice(raw any) []string {
 	list, ok := raw.([]any)
 	if !ok {

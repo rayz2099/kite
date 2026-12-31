@@ -59,6 +59,7 @@ type Config struct {
 	Mode                   string   `json:"mode"`
 	ProxyMode              string   `json:"proxyMode"`
 	TProxyEnabled          bool     `json:"tproxyEnabled"`
+	TProxyAllUDP           bool     `json:"tproxyAllUdp,omitempty"`
 	DNSRedirectEnabled     bool     `json:"dnsRedirectEnabled"`
 	HijackDNS              bool     `json:"hijackDns,omitempty"`
 	FakeIPEnabled          *bool    `json:"fakeIpEnabled,omitempty"`

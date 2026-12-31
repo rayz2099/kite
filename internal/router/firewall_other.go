@@ -10,7 +10,7 @@ import (
 var errUnsupportedOS = errors.New("router firewall operations are only supported on linux")
 
 // ApplyTProxy 在非 Linux 平台返回不支持错误，便于跨平台编译与单元测试。
-func ApplyTProxy(_ context.Context, _ string, _ int) error {
+func ApplyTProxy(_ context.Context, _ string, _ int, _ bool) error {
 	return errUnsupportedOS
 }
 

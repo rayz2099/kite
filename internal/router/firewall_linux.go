@@ -38,7 +38,8 @@ var bypassCIDRs = []string{
 }
 
 // ApplyTProxy 仅在 mangle PREROUTING -i <lanIface> 挂载透明代理链，绝不碰 OUTPUT，保证路由器自身 SSH 与 WAN 永不断连。
-func ApplyTProxy(ctx context.Context, lanIface string, tproxyPort int) error {
+// 默认仅接管 TCP 与 FakeIP 段 UDP（tproxyAllUDP=false），放行裸 IP UDP 以保障 Tailscale STUN/WireGuard/Peer-Relay、WebRTC 与 NTP 正常工作。
+func ApplyTProxy(ctx context.Context, lanIface string, tproxyPort int, tproxyAllUDP bool) error {
 	iface := strings.TrimSpace(lanIface)
 	if iface == "" {
 		return fmt.Errorf("apply tproxy: empty lan interface: %w", ErrInvalidConfig)
@@ -78,7 +79,14 @@ func ApplyTProxy(ctx context.Context, lanIface string, tproxyPort int) error {
 
 	setupCmds = append(setupCmds,
 		[]string{"iptables", "-t", "mangle", "-A", tproxyChainName, "-p", "tcp", "-j", "TPROXY", "--on-port", portStr, "--on-ip", "127.0.0.1", "--tproxy-mark", tproxyFWMark + "/" + tproxyFWMark},
-		[]string{"iptables", "-t", "mangle", "-A", tproxyChainName, "-p", "udp", "-j", "TPROXY", "--on-port", portStr, "--on-ip", "127.0.0.1", "--tproxy-mark", tproxyFWMark + "/" + tproxyFWMark},
+	)
+	// 仅在显式开启 tproxyAllUdp 时劫持裸 IP UDP，避免劫持无域名/SNI 的 Tailscale STUN 与随机端口 WireGuard/Peer-Relay。
+	if tproxyAllUDP {
+		setupCmds = append(setupCmds,
+			[]string{"iptables", "-t", "mangle", "-A", tproxyChainName, "-p", "udp", "-j", "TPROXY", "--on-port", portStr, "--on-ip", "127.0.0.1", "--tproxy-mark", tproxyFWMark + "/" + tproxyFWMark},
+		)
+	}
+	setupCmds = append(setupCmds,
 		[]string{"iptables", "-t", "mangle", "-I", "PREROUTING", "1", "-i", iface, "-j", tproxyChainName},
 	)
 

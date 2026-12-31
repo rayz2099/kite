@@ -579,7 +579,7 @@ func applyTransparentProxy(ctx context.Context, cfg Config) error {
 	if cfg.ProxyMode == ProxyModeRedirect {
 		return ApplyRedirect(ctx, cfg.LanIface, cfg.BridgeInIface, cfg.TProxyPort, cfg.DNSPort, cfg.HijackDNS)
 	}
-	return ApplyTProxy(ctx, cfg.LanIface, cfg.TProxyPort)
+	return ApplyTProxy(ctx, cfg.LanIface, cfg.TProxyPort, cfg.TProxyAllUDP)
 }
 
 func cleanupTransparentProxy(ctx context.Context, proxyMode string) error {
