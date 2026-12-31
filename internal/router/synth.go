@@ -30,8 +30,18 @@ func SynthesizeConfig(rawSub []byte, cfg Config) ([]byte, error) {
 	}
 
 	rc := rule.DefaultConfig()
+	for i, suffix := range norm.DirectDomainSuffixes {
+		// 复用内置自定义规则同步写入 route(direct-out) 与 dns(direct-dns)，避免内网域名误入 FakeIP/代理。
+		rc.CustomRules = append(rc.CustomRules, rule.CustomRule{
+			ID:        fmt.Sprintf("router-direct-%d", i),
+			Enabled:   true,
+			MatchType: rule.MatchDomainSuffix,
+			Value:     suffix,
+			Action:    rule.ActionDirect,
+		})
+	}
 	dc := dns.DefaultConfig()
-	// 路由器采用纯 IPv4 FakeIP 接管代理流量，避免双栈 AAAA 泄漏绕过 IPv4 TPROXY。
+	// 路由器采用纯 IPv4 策略，避免双栈 AAAA 泄漏绕过 IPv4 TPROXY/REDIRECT。
 	dc.Strategy = dns.StrategyIPv4Only
 
 	baseCfg, err := profile.Synthesize(profile.SynthOptions{
@@ -60,8 +70,8 @@ func SynthesizeConfig(rawSub []byte, cfg Config) ([]byte, error) {
 	injectRouterInbounds(doc, norm)
 	applyRouterOutbounds(doc)
 	applyRouterRoute(doc, norm)
-	applyRouterDNS(doc)
-	applyRouterCache(doc, norm.DataDir)
+	applyRouterDNS(doc, norm)
+	applyRouterCache(doc, norm)
 
 	out, err := json.Marshal(doc)
 	if err != nil {
@@ -221,7 +231,7 @@ func applyRouterRoute(doc map[string]any, cfg Config) {
 	route["rules"] = newRules
 }
 
-func applyRouterDNS(doc map[string]any) {
+func applyRouterDNS(doc map[string]any, cfg Config) {
 	dnsObj, ok := doc["dns"].(map[string]any)
 	if !ok || dnsObj == nil {
 		dnsObj = map[string]any{}
@@ -244,33 +254,42 @@ func applyRouterDNS(doc map[string]any) {
 		}
 		filteredServers = append(filteredServers, item)
 	}
-	// 仅分配 IPv4 FakeIP 段，杜绝 IPv6 FakeIP 与公网 IPv6 直连抢占。
-	filteredServers = append(filteredServers, map[string]any{
-		"tag":         fakeIPTag,
-		"type":        "fakeip",
-		"inet4_range": fakeIPv4Range,
-	})
+
+	useFakeIP := cfg.UseFakeIP()
+	if useFakeIP {
+		// 仅分配 IPv4 FakeIP 段，杜绝 IPv6 FakeIP 与公网 IPv6 直连抢占。
+		filteredServers = append(filteredServers, map[string]any{
+			"tag":         fakeIPTag,
+			"type":        "fakeip",
+			"inet4_range": fakeIPv4Range,
+		})
+	}
 	dnsObj["servers"] = filteredServers
 
 	rules, _ := dnsObj["rules"].([]any)
-	newRules := make([]any, 0, len(rules)+2)
+	newRules := make([]any, 0, len(rules)+3)
+	// 单标签裸主机名（如 scp002）始终交由系统 DNS 解析，防止被 FakeIP 或远端 DoH 劫持。
+	newRules = append(newRules, map[string]any{
+		"domain_regex": []any{"^[^.]+$"},
+		"server":       dns.ServerTagSystem,
+	})
 	newRules = append(newRules, rules...)
-	// 命中前述直连/私网/CN 规则后仍未决的域名属于代理目标：屏蔽 AAAA 防 IPv6 泄漏，A 记录返回 FakeIP 降低首包延迟。
-	newRules = append(newRules,
-		map[string]any{
-			"query_type": []any{"AAAA"},
-			"action":     "predefined",
-			"rcode":      "NOERROR",
-		},
-		map[string]any{
+	// 屏蔽代理目标 AAAA 防 IPv6 泄漏；仅在启用 FakeIP 时兜底返回 IPv4 FakeIP。
+	newRules = append(newRules, map[string]any{
+		"query_type": []any{"AAAA"},
+		"action":     "predefined",
+		"rcode":      "NOERROR",
+	})
+	if useFakeIP {
+		newRules = append(newRules, map[string]any{
 			"query_type": []any{"A"},
 			"server":     fakeIPTag,
-		},
-	)
+		})
+	}
 	dnsObj["rules"] = newRules
 }
 
-func applyRouterCache(doc map[string]any, dataDir string) {
+func applyRouterCache(doc map[string]any, cfg Config) {
 	exp, ok := doc["experimental"].(map[string]any)
 	if !ok || exp == nil {
 		exp = map[string]any{}
@@ -282,9 +301,9 @@ func applyRouterCache(doc map[string]any, dataDir string) {
 		exp["cache_file"] = cacheFile
 	}
 	cacheFile["enabled"] = true
-	// 持久化 FakeIP 映射，确保 Core 热重载或进程重启后既有 DNS 缓存仍可正确反查域名。
-	cacheFile["store_fakeip"] = true
-	if dataDir != "" {
-		cacheFile["path"] = dataDir + "/cache.db"
+	// 仅在启用 FakeIP 时持久化映射，避免 redirect 模式下写入无用 FakeIP 状态。
+	cacheFile["store_fakeip"] = cfg.UseFakeIP()
+	if cfg.DataDir != "" {
+		cacheFile["path"] = cfg.DataDir + "/cache.db"
 	}
 }

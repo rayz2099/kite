@@ -42,6 +42,7 @@ type StatusSnapshot struct {
 	ProxyMode     string    `json:"proxyMode"`
 	TProxyEnabled bool      `json:"tproxyEnabled"`
 	DNSEnabled    bool      `json:"dnsEnabled"`
+	FakeIPEnabled bool      `json:"fakeIpEnabled"`
 	SubURL        string    `json:"subUrl"`
 	NodeCount     int       `json:"nodeCount"`
 	SubUpdatedAt  time.Time `json:"subUpdatedAt,omitempty"`
@@ -231,6 +232,7 @@ func (d *Daemon) Status() StatusSnapshot {
 		ProxyMode:     cfg.ProxyMode,
 		TProxyEnabled: tproxyOn,
 		DNSEnabled:    dnsOn,
+		FakeIPEnabled: cfg.UseFakeIP(),
 		SubURL:        cfg.SubURL,
 		NodeCount:     meta.NodeCount,
 		SubUpdatedAt:  meta.SubUpdatedAt,

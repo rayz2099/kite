@@ -46,22 +46,33 @@ var (
 
 // Config 描述 Kite Router 守护进程的持久化运行参数。
 type Config struct {
-	ListenAddr             string `json:"listenAddr"`
-	APIToken               string `json:"apiToken"`
-	DataDir                string `json:"dataDir"`
-	SubURL                 string `json:"subUrl"`
-	SubUpdateIntervalHours int    `json:"subUpdateIntervalHours"`
-	TProxyPort             int    `json:"tproxyPort"`
-	DNSPort                int    `json:"dnsPort"`
-	MixedPort              int    `json:"mixedPort"`
-	LanIface               string `json:"lanIface"`
-	BridgeInIface          string `json:"bridgeInIface,omitempty"`
-	Mode                   string `json:"mode"`
-	ProxyMode              string `json:"proxyMode"`
-	TProxyEnabled          bool   `json:"tproxyEnabled"`
-	DNSRedirectEnabled     bool   `json:"dnsRedirectEnabled"`
-	HijackDNS              bool   `json:"hijackDns,omitempty"`
-	LogLevel               string `json:"logLevel"`
+	ListenAddr             string   `json:"listenAddr"`
+	APIToken               string   `json:"apiToken"`
+	DataDir                string   `json:"dataDir"`
+	SubURL                 string   `json:"subUrl"`
+	SubUpdateIntervalHours int      `json:"subUpdateIntervalHours"`
+	TProxyPort             int      `json:"tproxyPort"`
+	DNSPort                int      `json:"dnsPort"`
+	MixedPort              int      `json:"mixedPort"`
+	LanIface               string   `json:"lanIface"`
+	BridgeInIface          string   `json:"bridgeInIface,omitempty"`
+	Mode                   string   `json:"mode"`
+	ProxyMode              string   `json:"proxyMode"`
+	TProxyEnabled          bool     `json:"tproxyEnabled"`
+	DNSRedirectEnabled     bool     `json:"dnsRedirectEnabled"`
+	HijackDNS              bool     `json:"hijackDns,omitempty"`
+	FakeIPEnabled          *bool    `json:"fakeIpEnabled,omitempty"`
+	DirectDomainSuffixes   []string `json:"directDomainSuffixes,omitempty"`
+	LogLevel               string   `json:"logLevel"`
+}
+
+// UseFakeIP 判断当前配置是否启用 FakeIP；未显式指定时 tproxy 默认开启、redirect 默认关闭，
+// 因为 REDIRECT 仅接管 TCP，若强发 FakeIP 会导致 ping/UDP 与内网域名访问异常。
+func (c Config) UseFakeIP() bool {
+	if c.FakeIPEnabled != nil {
+		return *c.FakeIPEnabled
+	}
+	return c.ProxyMode != ProxyModeRedirect
 }
 
 // DefaultConfig 返回适配 OpenWrt（含 GL-MT3600BE）的安全默认配置。
@@ -146,8 +157,32 @@ func (c Config) Normalize() Config {
 	c.BridgeInIface = strings.TrimSpace(c.BridgeInIface)
 	c.Mode = cmp.Or(strings.ToLower(strings.TrimSpace(c.Mode)), DefaultMode)
 	c.ProxyMode = cmp.Or(strings.ToLower(strings.TrimSpace(c.ProxyMode)), DefaultProxyMode)
+	c.DirectDomainSuffixes = normalizeDomainSuffixes(c.DirectDomainSuffixes)
 	c.LogLevel = cmp.Or(strings.ToLower(strings.TrimSpace(c.LogLevel)), "info")
 	return c
+}
+
+func normalizeDomainSuffixes(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		suffix := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(item)), ".")
+		if suffix == "" {
+			continue
+		}
+		if _, dup := seen[suffix]; dup {
+			continue
+		}
+		seen[suffix] = struct{}{}
+		out = append(out, suffix)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Validate 校验端口、订阅地址与模式枚举，避免错误参数污染防火墙或 Core。

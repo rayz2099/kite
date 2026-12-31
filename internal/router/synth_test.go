@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
 func TestSynthesizeConfig(t *testing.T) {
 	t.Parallel()
 
+	boolTrue := true
 	minimalSub := []byte(`{
 		"outbounds": [
 			{"tag": "proxy-out", "type": "selector", "outbounds": ["url-test-out", "direct-out", "node-a"]},
@@ -20,14 +22,16 @@ func TestSynthesizeConfig(t *testing.T) {
 	}`)
 
 	tests := []struct {
-		name            string
-		cfg             Config
-		sub             []byte
-		wantType        string
-		wantTag         string
-		wantListen      string
-		wantDNSInListen string
-		forbidInType    string
+		name               string
+		cfg                Config
+		sub                []byte
+		wantType           string
+		wantTag            string
+		wantListen         string
+		wantDNSInListen    string
+		forbidInType       string
+		wantFakeIP         bool
+		wantDirectSuffixes []string
 	}{
 		{
 			name: "minimal kite json with tproxy and ipv4 fakeip",
@@ -45,9 +49,10 @@ func TestSynthesizeConfig(t *testing.T) {
 			wantListen:      "127.0.0.1",
 			wantDNSInListen: "127.0.0.1",
 			forbidInType:    "redirect",
+			wantFakeIP:      true,
 		},
 		{
-			name: "redirect mode for legacy kernel without xt_TPROXY",
+			name: "redirect mode defaults to fakeip disabled for legacy kernel",
 			cfg: Config{
 				SubURL:     "https://file.linran.top/singbox/kite.json",
 				DataDir:    "/data/kite",
@@ -63,9 +68,10 @@ func TestSynthesizeConfig(t *testing.T) {
 			wantListen:      "0.0.0.0",
 			wantDNSInListen: "127.0.0.1",
 			forbidInType:    "tproxy",
+			wantFakeIP:      false,
 		},
 		{
-			name: "redirect mode with ap bridge dns hijack",
+			name: "redirect mode with ap bridge dns hijack and explicit fakeip",
 			cfg: Config{
 				SubURL:        "https://file.linran.top/singbox/kite.json",
 				DataDir:       "/data/kite",
@@ -76,6 +82,7 @@ func TestSynthesizeConfig(t *testing.T) {
 				ProxyMode:     ProxyModeRedirect,
 				BridgeInIface: "wl+",
 				HijackDNS:     true,
+				FakeIPEnabled: &boolTrue,
 			},
 			sub:             minimalSub,
 			wantType:        "redirect",
@@ -83,6 +90,28 @@ func TestSynthesizeConfig(t *testing.T) {
 			wantListen:      "0.0.0.0",
 			wantDNSInListen: "0.0.0.0",
 			forbidInType:    "tproxy",
+			wantFakeIP:      true,
+		},
+		{
+			name: "direct domain suffixes normalized and wired to route and dns",
+			cfg: Config{
+				SubURL:               "https://file.linran.top/singbox/kite.json",
+				DataDir:              "/data/kite",
+				TProxyPort:           7893,
+				DNSPort:              1053,
+				MixedPort:            1088,
+				Mode:                 "rule",
+				ProxyMode:            ProxyModeRedirect,
+				DirectDomainSuffixes: []string{" .Lab.Jouriva.COM ", "lab.jouriva.com"},
+			},
+			sub:                minimalSub,
+			wantType:           "redirect",
+			wantTag:            redirectInTag,
+			wantListen:         "0.0.0.0",
+			wantDNSInListen:    "127.0.0.1",
+			forbidInType:       "tproxy",
+			wantFakeIP:         false,
+			wantDirectSuffixes: []string{"lab.jouriva.com"},
 		},
 	}
 
@@ -155,7 +184,7 @@ func TestSynthesizeConfig(t *testing.T) {
 				t.Fatalf("missing sniff rule for inbound %q", tc.wantTag)
 			}
 
-			// 验证 FakeIP 仅分配 IPv4 段且未配置 MITM。
+			// 验证 FakeIP 开关、单标签裸主机名分流、AAAA 屏蔽与 store_fakeip 同步。
 			dnsObj, _ := doc["dns"].(map[string]any)
 			servers, _ := dnsObj["servers"].([]any)
 			foundFakeIP := false
@@ -171,14 +200,82 @@ func TestSynthesizeConfig(t *testing.T) {
 					}
 				}
 			}
-			if !foundFakeIP {
-				t.Fatalf("missing fakeip dns server")
+			if foundFakeIP != tc.wantFakeIP {
+				t.Fatalf("foundFakeIP = %v, want %v", foundFakeIP, tc.wantFakeIP)
 			}
+
+			dnsRules, _ := dnsObj["rules"].([]any)
+			var hasBareHostRule, hasAAAABlock, hasFakeIPRule bool
+			for _, item := range dnsRules {
+				obj, _ := item.(map[string]any)
+				if regexes := toStringSlice(obj["domain_regex"]); slices.Contains(regexes, "^[^.]+$") && obj["server"] == "system-dns" {
+					hasBareHostRule = true
+				}
+				if qtypes := toStringSlice(obj["query_type"]); slices.Contains(qtypes, "AAAA") && obj["action"] == "predefined" && obj["rcode"] == "NOERROR" {
+					hasAAAABlock = true
+				}
+				if obj["server"] == fakeIPTag {
+					hasFakeIPRule = true
+				}
+			}
+			if !hasBareHostRule {
+				t.Fatalf("missing bare hostname system-dns rule")
+			}
+			if !hasAAAABlock {
+				t.Fatalf("missing AAAA predefined NOERROR rule")
+			}
+			if hasFakeIPRule != tc.wantFakeIP {
+				t.Fatalf("hasFakeIPRule = %v, want %v", hasFakeIPRule, tc.wantFakeIP)
+			}
+
+			expObj, _ := doc["experimental"].(map[string]any)
+			cacheFile, _ := expObj["cache_file"].(map[string]any)
+			if gotStore, _ := cacheFile["store_fakeip"].(bool); gotStore != tc.wantFakeIP {
+				t.Fatalf("cache_file.store_fakeip = %v, want %v", gotStore, tc.wantFakeIP)
+			}
+
+			for _, wantSuffix := range tc.wantDirectSuffixes {
+				routeHits := 0
+				for _, item := range rules {
+					obj, _ := item.(map[string]any)
+					if obj["outbound"] == "direct-out" && slices.Contains(toStringSlice(obj["domain_suffix"]), wantSuffix) {
+						routeHits++
+					}
+				}
+				if routeHits != 1 {
+					t.Fatalf("route direct domain_suffix %q hits = %d, want 1", wantSuffix, routeHits)
+				}
+				dnsHits := 0
+				for _, item := range dnsRules {
+					obj, _ := item.(map[string]any)
+					if obj["server"] == "direct-dns" && slices.Contains(toStringSlice(obj["domain_suffix"]), wantSuffix) {
+						dnsHits++
+					}
+				}
+				if dnsHits != 1 {
+					t.Fatalf("dns direct domain_suffix %q hits = %d, want 1", wantSuffix, dnsHits)
+				}
+			}
+
 			if _, hasMITM := doc["mitm"]; hasMITM {
 				t.Fatalf("router config must not include mitm")
 			}
 		})
 	}
+}
+
+func toStringSlice(raw any) []string {
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func TestNewHTTPHandler(t *testing.T) {
